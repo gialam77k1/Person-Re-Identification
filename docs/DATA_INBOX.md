@@ -34,7 +34,7 @@ qua tên file `0001_c2_...jpg`, nhưng batch mới nên luôn có manifest.
 
 ## Validation và chống trùng
 
-Mặc định batch cần ít nhất 1.000 ảnh hợp lệ, 50 identity và 2 camera. Control API kiểm tra magic bytes
+Mặc định batch cần ít nhất 1.000 ảnh hợp lệ, 100 identity và 2 camera. Control API kiểm tra magic bytes
 JPEG/PNG, metadata, đường dẫn an toàn và nội dung trùng. SHA256 tổng hợp bao gồm đường dẫn, nhãn,
 kích thước và checksum từng ảnh. Cùng một nội dung/manifest luôn tạo cùng fingerprint và chỉ dispatch
 một cycle.
@@ -51,17 +51,24 @@ evaluation.
 ```ini
 CONTROL_HOST_DATASET_ROOT=/home/monster/conbobietbay/Person-Re-Identification/datasets
 CONTROL_INBOX_MIN_VALID_IMAGES=1000
-CONTROL_INBOX_MIN_IDENTITIES=50
+CONTROL_INBOX_MIN_IDENTITIES=100
 CONTROL_INBOX_MIN_CAMERAS=2
+CONTROL_INBOX_EVALUATION_IDENTITY_RATIO=0.30
+CONTROL_INBOX_MIN_EVALUATION_IDENTITIES=30
+CONTROL_INBOX_MAX_EVALUATION_IDENTITIES=100
+CONTROL_INBOX_MIN_TRAIN_IDENTITIES=50
 ```
 
 Every accepted batch is split deterministically before training. The control
-plane reserves exactly 400 images from identities observed by at least two
-cameras: 100 query images and 300 gallery images. Those identities are excluded
-completely from training; one image per identity is used as query and gallery
-images come from different cameras.
-This prevents person-identity leakage while keeping evaluation mandatory for
-promotion.
+plane targets 30% of all valid identities for evaluation, with a minimum of 30
+and a maximum of 100 evaluation identities. Only identities observed by at
+least two cameras are eligible, and at least 50 identities must remain for
+training. One image per evaluation identity becomes a query; every remaining
+image of those identities becomes gallery data. Evaluation identities are
+excluded completely from training. The generated `split_manifest.json` freezes
+the assignment for source-champion evaluation, candidate training and candidate
+evaluation. This prevents person-identity leakage and makes later vN to vN+1
+cycles reproducible.
 
 Không commit dữ liệu hoặc `.env.mlops`. Sau khi chép batch vào `datasets/inbox`, mở **Data Inbox**,
 chọn batch và bấm **Import selected batch**. Batch hợp lệ tự chạy drift/evaluate source champion rồi

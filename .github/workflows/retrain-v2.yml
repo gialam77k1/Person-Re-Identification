@@ -60,6 +60,22 @@ on:
         description: Retry preflight with current workflow code while keeping approved data and decision pinned
         required: false
         default: "false"
+      evaluation_identity_ratio:
+        description: Fraction of valid identities reserved for evaluation
+        required: false
+        default: "0.30"
+      min_evaluation_identities:
+        description: Minimum cross-camera evaluation identities
+        required: false
+        default: "30"
+      max_evaluation_identities:
+        description: Maximum evaluation identities
+        required: false
+        default: "100"
+      min_train_identities:
+        description: Minimum identities retained for training
+        required: false
+        default: "50"
 
 permissions:
   contents: read
@@ -238,6 +254,10 @@ jobs:
             --output-config "${INBOX_CONFIG}" \
             --output-pointer "${INBOX_DATASET_POINTER}" \
             --revision "${{ inputs.dataset_revision }}" \
+            --evaluation-identity-ratio "${{ inputs.evaluation_identity_ratio }}" \
+            --min-evaluation-identities "${{ inputs.min_evaluation_identities }}" \
+            --max-evaluation-identities "${{ inputs.max_evaluation_identities }}" \
+            --min-train-identities "${{ inputs.min_train_identities }}" \
             --source-release '${{ inputs.source_release }}' \
             --target-release '${{ inputs.target_release }}' \
             --base-checkpoint "$BASE_CHECKPOINT" \

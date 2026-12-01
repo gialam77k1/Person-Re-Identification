@@ -72,6 +72,7 @@ class LifecycleController:
                         if dataset_path
                         else ""
                     ),
+                    **self._dataset_split_inputs(),
                 },
             )
         except Exception as exc:
@@ -395,6 +396,21 @@ class LifecycleController:
             ),
             "resume_training_run_id": resume_training_run_id,
             "repair_retry": "true" if repair_retry else "false",
+            **self._dataset_split_inputs(),
+        }
+
+    def _dataset_split_inputs(self) -> dict[str, str]:
+        return {
+            "evaluation_identity_ratio": str(
+                self.settings.inbox_evaluation_identity_ratio
+            ),
+            "min_evaluation_identities": str(
+                self.settings.inbox_min_evaluation_identities
+            ),
+            "max_evaluation_identities": str(
+                self.settings.inbox_max_evaluation_identities
+            ),
+            "min_train_identities": str(self.settings.inbox_min_train_identities),
         }
 
     @staticmethod

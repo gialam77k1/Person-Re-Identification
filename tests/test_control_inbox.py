@@ -46,6 +46,10 @@ class DataInboxServiceTest(unittest.TestCase):
             inbox_min_valid_images=3,
             inbox_min_identities=2,
             inbox_min_cameras=2,
+            inbox_evaluation_identity_ratio=0.5,
+            inbox_min_evaluation_identities=1,
+            inbox_max_evaluation_identities=1,
+            inbox_min_train_identities=1,
             registry_model_name="",
         )
         self.store = CycleStore(self.settings.database_path)

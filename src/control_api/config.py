@@ -46,6 +46,10 @@ class ControlSettings:
     inbox_min_valid_images: int
     inbox_min_identities: int
     inbox_min_cameras: int
+    inbox_evaluation_identity_ratio: float
+    inbox_min_evaluation_identities: int
+    inbox_max_evaluation_identities: int
+    inbox_min_train_identities: int
     inbox_bootstrap_release: str
     inbox_target_family: str
     registry_model_name: str
@@ -125,8 +129,20 @@ class ControlSettings:
             ),
             evaluation_artifacts_root=artifacts_root,
             inbox_min_valid_images=int(os.getenv("CONTROL_INBOX_MIN_VALID_IMAGES", "1000")),
-            inbox_min_identities=int(os.getenv("CONTROL_INBOX_MIN_IDENTITIES", "50")),
+            inbox_min_identities=int(os.getenv("CONTROL_INBOX_MIN_IDENTITIES", "100")),
             inbox_min_cameras=int(os.getenv("CONTROL_INBOX_MIN_CAMERAS", "2")),
+            inbox_evaluation_identity_ratio=float(
+                os.getenv("CONTROL_INBOX_EVALUATION_IDENTITY_RATIO", "0.30")
+            ),
+            inbox_min_evaluation_identities=int(
+                os.getenv("CONTROL_INBOX_MIN_EVALUATION_IDENTITIES", "30")
+            ),
+            inbox_max_evaluation_identities=int(
+                os.getenv("CONTROL_INBOX_MAX_EVALUATION_IDENTITIES", "100")
+            ),
+            inbox_min_train_identities=int(
+                os.getenv("CONTROL_INBOX_MIN_TRAIN_IDENTITIES", "50")
+            ),
             inbox_bootstrap_release=os.getenv(
                 "CONTROL_INBOX_BOOTSTRAP_RELEASE",
                 os.getenv("CONTROL_INBOX_SOURCE_RELEASE", "market1501-vit-bnneck:v1-dvc"),

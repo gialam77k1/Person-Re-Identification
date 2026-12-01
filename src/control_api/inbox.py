@@ -12,7 +12,7 @@ from src.control_api.releases import ReleaseResolver
 from src.control_api.state import CycleStatus
 from src.control_api.store import CycleStore
 from src.prepare_inbox_dataset import (
-    DEFAULT_EVALUATION_HOLDOUT_IMAGES,
+    SPLIT_POLICY_VERSION,
     split_identity_disjoint,
 )
 
@@ -153,12 +153,15 @@ class DataInboxService:
             True,
         )
 
-    def policy(self) -> dict[str, int]:
+    def policy(self) -> dict[str, int | float]:
         return {
             "min_valid_images": self.settings.inbox_min_valid_images,
             "min_identities": self.settings.inbox_min_identities,
             "min_cameras": self.settings.inbox_min_cameras,
-            "evaluation_holdout_images": DEFAULT_EVALUATION_HOLDOUT_IMAGES,
+            "evaluation_identity_ratio": self.settings.inbox_evaluation_identity_ratio,
+            "min_evaluation_identities": self.settings.inbox_min_evaluation_identities,
+            "max_evaluation_identities": self.settings.inbox_max_evaluation_identities,
+            "min_train_identities": self.settings.inbox_min_train_identities,
         }
 
     def discover_sources(self) -> list[dict[str, Any]]:
@@ -225,8 +228,11 @@ class DataInboxService:
         aggregate = hashlib.sha256()
         aggregate.update(
             (
-                "reid-inbox-split:v2\0"
-                f"holdout={DEFAULT_EVALUATION_HOLDOUT_IMAGES}\0seed=42\n"
+                f"{SPLIT_POLICY_VERSION}\0"
+                f"ratio={self.settings.inbox_evaluation_identity_ratio:.8f}"
+                f"\0min_eval={self.settings.inbox_min_evaluation_identities}"
+                f"\0max_eval={self.settings.inbox_max_evaluation_identities}"
+                f"\0min_train={self.settings.inbox_min_train_identities}\0seed=42\n"
             ).encode()
         )
         identities: set[int] = set()
@@ -265,13 +271,16 @@ class DataInboxService:
         split_summary: dict[str, Any] = {}
         if (
             valid_images >= self.settings.inbox_min_valid_images
-            and self.settings.inbox_min_valid_images
-            >= 2 * DEFAULT_EVALUATION_HOLDOUT_IMAGES
+            and len(identities) >= self.settings.inbox_min_identities
+            and len(cameras) >= self.settings.inbox_min_cameras
         ):
             try:
                 splits = split_identity_disjoint(
                     valid_samples,
-                    holdout_target=DEFAULT_EVALUATION_HOLDOUT_IMAGES,
+                    evaluation_identity_ratio=self.settings.inbox_evaluation_identity_ratio,
+                    min_evaluation_identities=self.settings.inbox_min_evaluation_identities,
+                    max_evaluation_identities=self.settings.inbox_max_evaluation_identities,
+                    min_train_identities=self.settings.inbox_min_train_identities,
                     seed=42,
                 )
             except ValueError as exc:
@@ -281,6 +290,8 @@ class DataInboxService:
                 "query_images": len(splits["query"]),
                 "gallery_images": len(splits["gallery"]),
                 "evaluation_identities": len({item[1] for item in splits["query"]}),
+                "evaluation_identity_ratio": self.settings.inbox_evaluation_identity_ratio,
+                "policy_version": SPLIT_POLICY_VERSION,
                 "identity_overlap": False,
             }
         return {
