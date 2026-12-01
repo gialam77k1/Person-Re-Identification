@@ -22,12 +22,12 @@ class RetrainingCandidateTest(unittest.TestCase):
             candidate.write_bytes(b"candidate")
             report, manifest = build_gate(
                 evidence={"source_git_commit": "abc", "release_id": "base:v1", "dataset": "dukemtmc-reid", "dataset_dvc_revision": "dvc.dir", "base_checkpoint": {"sha256": sha256(base)}},
-                decision={"status": "RETRAIN_APPROVED", "base_release_id": "base:v1", "target_dataset": "dukemtmc-reid"},
-                training={"release_id": "model:v2", "base_release_id": "base:v1"},
+                decision={"status": "RETRAIN_APPROVED", "base_release_id": "base:v1", "target_dataset": "dukemtmc-reid", "target_epochs": 20},
+                training={"release_id": "model:v2", "base_release_id": "base:v1", "configured_epochs": 20},
                 evaluation={"release_id": "model:v2", "valid_queries": 10, "rank1": 0.6, "rank5": 0.8, "mAP": 0.5, "mINP": 0.3},
                 baseline={"dataset_dvc_revision": "dvc.dir", "rank1": 0.5, "mAP": 0.4, "mINP": 0.2},
                 mlflow_run={"run_id": "run-1", "status": "FINISHED"},
-                config={"release": {"id": "model:v2", "base_release_id": "base:v1"}, "data": {"dataset": {"name": "dukemtmc-reid"}}, "model": {"backbone": "vit_b_16", "embedding_dim": 512}},
+                config={"release": {"id": "model:v2", "base_release_id": "base:v1"}, "data": {"dataset": {"name": "dukemtmc-reid"}}, "train": {"epochs": 20}, "model": {"backbone": "vit_b_16", "embedding_dim": 512}},
                 policy={"quality": {"rank1_max_drop_from_v1": 0.005, "map_max_drop_from_v1": 0.005, "minp_max_drop_from_v1": 0.01, "minimum_valid_queries": 1}, "contract": {"approved_status": "RETRAIN_APPROVED"}},
                 base_checkpoint=base, candidate_checkpoint=candidate, git_commit="abc",
             )

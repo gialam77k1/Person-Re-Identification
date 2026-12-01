@@ -207,6 +207,25 @@ jobs:
           github-token: ${{ github.token }}
           path: evidence
 
+      - name: Fetch and verify approved decision from Control API
+        run: |
+          curl --fail --silent --show-error \
+            -H "X-Control-Callback-Token: ${CONTROL_CALLBACK_TOKEN}" \
+            "${CONTROL_API_URL}/control/cycles/${{ inputs.cycle_id }}/retraining-decision" \
+            --output "${{ inputs.decision }}"
+          python -m src.verify_approved_decision \
+            --decision "${{ inputs.decision }}" \
+            --evidence-manifest evidence/evidence_manifest.json \
+            --decision-sha256 "${{ inputs.decision_sha256 }}" \
+            --cycle-id "${{ inputs.cycle_id }}" \
+            --source-release "${{ inputs.source_release }}" \
+            --target-release "${{ inputs.target_release }}" \
+            --dataset "${{ inputs.dataset }}" \
+            --policy configs/retraining_decision.yaml
+          target_epochs="$(python -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["target_epochs"])' "${{ inputs.decision }}")"
+          [[ "$target_epochs" =~ ^[0-9]+$ ]]
+          echo "TARGET_EPOCHS=${target_epochs}" >> "$GITHUB_ENV"
+
       - name: Materialize versioned dataset
         run: |
           ./scripts/dvc_local.sh pull datasets/dukemtmc-reid.dvc
@@ -238,6 +257,7 @@ jobs:
             --target-release '${{ inputs.target_release }}' \
             --checkpoint "$BASE_CHECKPOINT" \
             --run-root "$V2_ROOT" \
+            --target-epochs "$TARGET_EPOCHS" \
             --dataset-root "$INBOX_DATASET_ROOT" \
             --dataset-pointer "$INBOX_DATASET_POINTER" \
             --output "${RUNNER_TEMP}/release-lineage-${{ inputs.cycle_id }}.json"
@@ -294,22 +314,6 @@ jobs:
           fi
           python -m src.retraining_evidence verify "${lineage_args[@]}"
 
-      - name: Fetch and verify approved decision from Control API
-        run: |
-          curl --fail --silent --show-error \
-            -H "X-Control-Callback-Token: ${CONTROL_CALLBACK_TOKEN}" \
-            "${CONTROL_API_URL}/control/cycles/${{ inputs.cycle_id }}/retraining-decision" \
-            --output "${{ inputs.decision }}"
-          python -m src.verify_approved_decision \
-            --decision "${{ inputs.decision }}" \
-            --evidence-manifest evidence/evidence_manifest.json \
-            --decision-sha256 "${{ inputs.decision_sha256 }}" \
-            --cycle-id "${{ inputs.cycle_id }}" \
-            --source-release "${{ inputs.source_release }}" \
-            --target-release "${{ inputs.target_release }}" \
-            --dataset "${{ inputs.dataset }}" \
-            --target-epochs 50
-
       - name: Preflight next-version training
         if: ${{ inputs.resume_training_run_id == '' }}
         env:
@@ -361,16 +365,13 @@ jobs:
 
       - name: Mark training complete
         run: |
-          if [[ -z '${{ inputs.resume_training_run_id }}' ]]; then
-            conda run --no-capture-output -n reid python -m src.validate_v2_training_completion \
-              --run-root "${V2_ROOT}" \
-              --output "${V2_ROOT}/logs/training_completion_report.json"
-            completion_report="${V2_ROOT}/logs/training_completion_report.json"
-          else
-            completion_report="${V2_ROOT}/logs/training_restore_report.json"
-          fi
+          conda run --no-capture-output -n reid python -m src.validate_v2_training_completion \
+            --run-root "${V2_ROOT}" \
+            --decision "${{ inputs.decision }}" \
+            --output "${V2_ROOT}/logs/training_completion_report.json"
+          completion_report="${V2_ROOT}/logs/training_completion_report.json"
           python scripts/control_callback.py "${{ inputs.cycle_id }}" train_v2 PASS \
-            --progress 1 --detail "Completed training artifacts are ready; continuing without retraining" \
+            --progress 1 --detail "Training artifacts match the immutable approved epoch contract" \
             --metrics-file "${completion_report}"
 
       - name: Evaluate candidate on DukeMTMC-reID and Market-1501

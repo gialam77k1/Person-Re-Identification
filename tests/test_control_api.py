@@ -118,6 +118,26 @@ class ControlApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(invalid.status_code, 422)
         self.assertEqual((await self.request("GET", "/control/cycles/missing")).status_code, 404)
 
+    async def test_retraining_policy_and_strict_epoch_request(self) -> None:
+        policy = await self.request("GET", "/control/retraining-policy")
+        self.assertEqual(policy.status_code, 200)
+        self.assertEqual(
+            policy.json()["target_epochs"],
+            {"minimum": 10, "default": 20, "maximum": 50},
+        )
+        missing = await self.request(
+            "POST",
+            "/control/cycles/missing/approve-retraining",
+            json={"actor": "reviewer"},
+        )
+        fractional = await self.request(
+            "POST",
+            "/control/cycles/missing/approve-retraining",
+            json={"actor": "reviewer", "target_epochs": 20.5},
+        )
+        self.assertEqual(missing.status_code, 422)
+        self.assertEqual(fractional.status_code, 422)
+
     async def test_runner_callback_requires_token_and_updates_live_progress(self) -> None:
         created = await self.request(
             "POST",

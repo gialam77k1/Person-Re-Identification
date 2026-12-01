@@ -7,10 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src.validate_duke_v2_training import (
-    EXPECTED_EPOCHS,
-    validate_training_contract,
-)
+from src.validate_duke_v2_training import validate_training_contract
 
 
 REQUIRED_FILES = (
@@ -51,7 +48,12 @@ def _require_finite_metrics(value: Any, path: str = "metrics") -> None:
             _require_finite_metrics(item, f"{path}.{key}")
 
 
-def validate_training_completion(run_root: Path, *, train_log: Path | None = None) -> dict:
+def validate_training_completion(
+    run_root: Path,
+    *,
+    decision: dict[str, Any],
+    train_log: Path | None = None,
+) -> dict:
     missing = [relative for relative in REQUIRED_FILES if not (run_root / relative).is_file()]
     if missing:
         raise FileNotFoundError(f"Missing required v2 training artifacts: {', '.join(missing)}")
@@ -62,15 +64,7 @@ def validate_training_completion(run_root: Path, *, train_log: Path | None = Non
 
     effective_config = _load_json(run_root / "logs/effective_config.json")
     release_config = effective_config.get("release", {})
-    dataset_config = effective_config.get("data", {}).get("dataset", {})
-    approved_contract = {
-        "base_release_id": release_config.get("base_release_id"),
-        "target_release_id": release_config.get("id"),
-        "target_dataset": dataset_config.get("name"),
-        "target_dataset_version": dataset_config.get("version"),
-        "target_epochs": EXPECTED_EPOCHS,
-    }
-    validate_training_contract(effective_config, approved_contract)
+    validate_training_contract(effective_config, decision)
 
     mlflow_run = _load_json(run_root / "logs/mlflow_run.json")
     if mlflow_run.get("status") != "FINISHED":
@@ -103,8 +97,12 @@ def validate_training_completion(run_root: Path, *, train_log: Path | None = Non
     stopped_early = metrics.get("stopped_early") is True
     stop_reason = str(metrics.get("stop_reason", ""))
     history = metrics.get("history")
-    if configured_epochs != EXPECTED_EPOCHS:
-        raise ValueError(f"Expected {EXPECTED_EPOCHS} configured epochs")
+    approved_epochs = int(decision.get("target_epochs", 0))
+    if configured_epochs != approved_epochs:
+        raise ValueError(
+            "Training metrics do not match approved target_epochs: "
+            f"metrics={configured_epochs}, approved={approved_epochs}"
+        )
     if not 1 <= best_epoch <= completed_epochs <= configured_epochs:
         raise ValueError("Invalid best/completed/configured epoch relationship")
     if not isinstance(history, list) or len(history) != completed_epochs:
@@ -142,11 +140,13 @@ def validate_training_completion(run_root: Path, *, train_log: Path | None = Non
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-root", required=True)
+    parser.add_argument("--decision", required=True)
     parser.add_argument("--train-log")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     report = validate_training_completion(
         Path(args.run_root),
+        decision=_load_json(Path(args.decision)),
         train_log=Path(args.train_log) if args.train_log else None,
     )
     output = Path(args.output)

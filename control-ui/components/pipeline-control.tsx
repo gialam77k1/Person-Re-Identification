@@ -108,6 +108,8 @@ export function PipelineControl() {
   const [cycle, setCycle] = useState<Cycle | null>(null);
   const [events, setEvents] = useState<CycleEvent[]>([]);
   const [actor, setActor] = useState("gialam77k1");
+  const [epochPolicy, setEpochPolicy] = useState({ minimum: 10, default: 20, maximum: 50 });
+  const [targetEpochs, setTargetEpochs] = useState(20);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -127,6 +129,17 @@ export function PipelineControl() {
     setEvents(eventResponse.events);
   }, [activeId]);
 
+  useEffect(() => {
+    const initial = window.setTimeout(() => {
+      jsonRequest<{ target_epochs: { minimum: number; default: number; maximum: number } }>("/control/retraining-policy")
+        .then((response) => {
+          setEpochPolicy(response.target_epochs);
+          setTargetEpochs(response.target_epochs.default);
+        })
+        .catch((reason) => setError(String(reason)));
+    }, 0);
+    return () => window.clearTimeout(initial);
+  }, []);
   useEffect(() => {
     const initial = window.setTimeout(
       () => refreshList().catch((reason) => setError(String(reason))),
@@ -168,6 +181,9 @@ export function PipelineControl() {
   const stage = (name: string) => cycle?.stages.find((item) => item.name === name);
   const canApprove = cycle?.status === "WAITING_APPROVAL" && stage("retraining_approval")?.status === "WAITING_APPROVAL";
   const canPromote = cycle?.status === "WAITING_APPROVAL" && stage("register_candidate")?.status === "PASS";
+  const validTargetEpochs = Number.isInteger(targetEpochs)
+    && targetEpochs >= epochPolicy.minimum
+    && targetEpochs <= epochPolicy.maximum;
 
   async function perform(callback: () => Promise<void>) {
     setBusy(true); setError("");
@@ -176,10 +192,10 @@ export function PipelineControl() {
     finally { setBusy(false); }
   }
 
-  async function action(name: "approve-retraining" | "promote" | "rollback" | "abandon" | "retry-training-setup" | "retry-post-training" | "retry-production-release", prompt: string) {
+  async function action(name: "approve-retraining" | "promote" | "rollback" | "abandon" | "retry-training-setup" | "retry-post-training" | "retry-production-release", prompt: string, payload: Record<string, unknown> = {}) {
     if (!cycle || !window.confirm(prompt)) return;
     await perform(async () => {
-      const updated = await jsonRequest<Cycle>(`/control/cycles/${cycle.id}/${name}`, { method: "POST", body: JSON.stringify({ actor }) });
+      const updated = await jsonRequest<Cycle>(`/control/cycles/${cycle.id}/${name}`, { method: "POST", body: JSON.stringify({ actor, ...payload }) });
       setCycle(updated);
     });
   }
@@ -201,8 +217,9 @@ export function PipelineControl() {
             <div className="flex items-center justify-between"><p className="eyebrow">Cycle control</p>{cycle && <StatusPill status={cycle.status} />}</div>
             {cycle && <p className="mt-3 break-all font-mono text-[11px] text-slate-500">{cycle.id}</p>}
             <label className="mt-4 block text-xs font-bold text-slate-400">Operator<input value={actor} onChange={(event) => setActor(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-700 bg-[#09111b] px-3 py-2 text-sm text-white" /></label>
+            <label className="mt-4 block text-xs font-bold text-slate-400">Maximum training epochs<input type="number" min={epochPolicy.minimum} max={epochPolicy.maximum} step={1} value={targetEpochs} disabled={!canApprove || busy} onChange={(event) => setTargetEpochs(Number(event.target.value))} className="mt-2 w-full rounded-lg border border-slate-700 bg-[#09111b] px-3 py-2 text-sm text-white disabled:opacity-50" /><span className="mt-1 block font-normal text-slate-600">Allowed {epochPolicy.minimum}–{epochPolicy.maximum}; early stopping may finish sooner.</span></label>
             <div className="mt-5 grid gap-2">
-              <button disabled={!canApprove || busy || !evaluationEvidence} onClick={() => action("approve-retraining", `Phê duyệt retraining ${cycle?.target_release ?? "model kế tiếp"}?\n\nSource champion (${releaseVersion(cycle?.source_release)}, base protocol)\nRank-1/5/10/20: ${percent(evaluationEvidence?.rank1)} / ${percent(evaluationEvidence?.rank5)} / ${percent(evaluationEvidence?.rank10)} / ${percent(evaluationEvidence?.rank20)}\nmAP: ${percent(evaluationEvidence?.mAP)} · mINP: ${percent(evaluationEvidence?.mINP)}\nDrift: ${String(driftEvidence?.drift_detected ?? "unknown")}\n\n${approvalReason}`)} className="rounded-lg border border-amber-300/30 bg-amber-300/10 px-4 py-3 text-sm font-bold text-amber-100 disabled:cursor-not-allowed disabled:opacity-30">Approve Retraining</button>
+              <button disabled={!canApprove || busy || !evaluationEvidence || !validTargetEpochs} onClick={() => action("approve-retraining", `Phê duyệt retraining ${cycle?.target_release ?? "model kế tiếp"}?\n\nMaximum epochs: ${targetEpochs}\nEarly stopping: enabled\nSource champion (${releaseVersion(cycle?.source_release)}, base protocol)\nRank-1/5/10/20: ${percent(evaluationEvidence?.rank1)} / ${percent(evaluationEvidence?.rank5)} / ${percent(evaluationEvidence?.rank10)} / ${percent(evaluationEvidence?.rank20)}\nmAP: ${percent(evaluationEvidence?.mAP)} · mINP: ${percent(evaluationEvidence?.mINP)}\nDrift: ${String(driftEvidence?.drift_detected ?? "unknown")}\n\n${approvalReason}`, { target_epochs: targetEpochs })} className="rounded-lg border border-amber-300/30 bg-amber-300/10 px-4 py-3 text-sm font-bold text-amber-100 disabled:cursor-not-allowed disabled:opacity-30">Approve Retraining</button>
               <button disabled={!canPromote || busy} onClick={() => action("promote", "Promote model candidate lên production?")} className="rounded-lg border border-teal-300/30 bg-teal-300/10 px-4 py-3 text-sm font-bold text-teal-100 disabled:cursor-not-allowed disabled:opacity-30">Promote to Production</button>
               <button disabled={!cycle || busy} onClick={() => action("rollback", `Rollback production về ${cycle?.source_release ?? "model trước"}?`)} className="rounded-lg border border-rose-300/30 bg-rose-300/10 px-4 py-3 text-sm font-bold text-rose-100 disabled:cursor-not-allowed disabled:opacity-30">Rollback previous</button>
               {cycle?.status === "FAIL" && stage("train_v2")?.status === "FAIL" && stage("train_v2")?.detail?.includes("before training started") && <button disabled={busy} onClick={() => action("retry-training-setup", `Chạy lại preflight và training cho ${cycle.target_release}?\n\nWorkflow dùng bản sửa hiện tại nhưng vẫn khóa đúng dataset, evidence và quyết định đã phê duyệt; GPU chỉ chạy sau khi toàn bộ preflight PASS.`)} className="rounded-lg border border-sky-300/30 bg-sky-300/10 px-4 py-3 text-sm font-bold text-sky-100 disabled:cursor-not-allowed disabled:opacity-30">Retry repaired preflight &amp; training</button>}
@@ -262,7 +279,7 @@ export function PipelineControl() {
               <div className="rounded-lg bg-[#09111b] p-3"><dt className="text-slate-500">Reference samples</dt><dd className="mt-1 font-mono">{String(driftEvidence.reference_samples)}</dd></div>
             </dl> : <p className="mt-4 text-sm text-slate-500">Evidence xuất hiện sau bước detect drift.</p>}
             {driftChecks && <div className="mt-3 space-y-2">{Object.entries(driftChecks).map(([name, check]) => <div key={name} className="flex justify-between gap-3 text-[11px]"><span className="text-slate-400">{name}</span><span className={check.passed ? "font-mono text-teal-300" : "font-mono text-rose-300"}>{check.value.toFixed(4)} / {check.maximum}</span></div>)}</div>}
-            {approvedDecision && <div className="mt-4 rounded-lg border border-teal-300/20 bg-teal-300/5 p-3 text-xs"><p className="font-bold text-teal-200">{String(approvedDecision.status)}</p><p className="mt-1 text-slate-400">Approved by {String(approvedDecision.approved_by)} · {String(approvedDecision.approved_at)}</p><p className="mt-2 break-all font-mono text-[10px] text-slate-600">SHA256 {String(approvedDecision.decision_sha256)}</p></div>}
+            {approvedDecision && <div className="mt-4 rounded-lg border border-teal-300/20 bg-teal-300/5 p-3 text-xs"><p className="font-bold text-teal-200">{String(approvedDecision.status)}</p><p className="mt-1 text-slate-400">Approved by {String(approvedDecision.approved_by)} · maximum {String(approvedDecision.target_epochs)} epochs · {String(approvedDecision.approved_at)}</p><p className="mt-2 break-all font-mono text-[10px] text-slate-600">SHA256 {String(approvedDecision.decision_sha256)}</p></div>}
           </section>
           <section className="panel rounded-2xl p-5"><p className="eyebrow">Live metrics</p>{metrics ? <dl className="mt-4 grid grid-cols-2 gap-3">{Object.entries(metrics).map(([key, value]) => <div key={key} className={`min-w-0 rounded-lg bg-[#09111b] p-3 ${structured(value) ? "col-span-2" : ""}`}><dt className="text-[10px] uppercase text-slate-500">{key}</dt><dd className={`mt-1 break-all font-mono text-sky-200 ${structured(value) ? "text-sm" : "text-lg font-bold"}`}><MetricValue value={value} /></dd></div>)}</dl> : <p className="mt-4 text-sm text-slate-500">Metrics sẽ xuất hiện khi runner gửi callback.</p>}</section>
           <section className="panel rounded-2xl p-5"><p className="eyebrow">Live events</p><div className="mt-4 max-h-80 space-y-3 overflow-auto">{events.slice().reverse().map((event) => <div key={event.id} className="border-l border-slate-700 pl-3"><p className="text-xs font-semibold text-slate-300">{event.message}</p><p className="mt-1 font-mono text-[10px] text-slate-600">{new Date(event.created_at).toLocaleString()}</p></div>)}</div></section>

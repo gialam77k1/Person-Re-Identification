@@ -14,6 +14,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class V2TrainingCompletionTest(unittest.TestCase):
+    @staticmethod
+    def decision(dataset_version: str = "dukemtmc-reid") -> dict:
+        return {
+            "base_release_id": "market1501-vit-bnneck:v1-dvc",
+            "target_release_id": "market1501-duke-vit-bnneck:v2",
+            "target_dataset": "dukemtmc-reid",
+            "target_dataset_version": dataset_version,
+            "target_epochs": 20,
+        }
+
     def create_run(self, root: Path, *, stopped_early: bool = True) -> Path:
         run_root = root / "run"
         for directory in ("checkpoints", "logs", "metrics"):
@@ -26,7 +36,7 @@ class V2TrainingCompletionTest(unittest.TestCase):
         (run_root / "logs/effective_config.json").write_text(
             json.dumps(config), encoding="utf-8"
         )
-        completed = 8 if stopped_early else 50
+        completed = 8 if stopped_early else 20
         stop_reason = (
             "early_stopping:mAP:no_improvement_3_epochs"
             if stopped_early
@@ -49,7 +59,7 @@ class V2TrainingCompletionTest(unittest.TestCase):
         metrics = {
             "release_id": "market1501-duke-vit-bnneck:v2",
             "base_release_id": "market1501-vit-bnneck:v1-dvc",
-            "configured_epochs": 50,
+            "configured_epochs": 20,
             "completed_epochs": completed,
             "best_epoch": 5,
             "stopped_early": stopped_early,
@@ -66,7 +76,9 @@ class V2TrainingCompletionTest(unittest.TestCase):
 
     def test_accepts_early_stopped_finished_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            report = validate_training_completion(self.create_run(Path(directory)))
+            report = validate_training_completion(
+                self.create_run(Path(directory)), decision=self.decision()
+            )
         self.assertEqual(report["status"], "PASS")
         self.assertTrue(report["stopped_early"])
         self.assertEqual(report["completed_epochs"], 8)
@@ -78,7 +90,9 @@ class V2TrainingCompletionTest(unittest.TestCase):
             config = json.loads(config_path.read_text(encoding="utf-8"))
             config["data"]["dataset"]["version"] = "c" * 64
             config_path.write_text(json.dumps(config), encoding="utf-8")
-            report = validate_training_completion(run_root)
+            report = validate_training_completion(
+                run_root, decision=self.decision("c" * 64)
+            )
         self.assertEqual(report["status"], "PASS")
 
     def test_rejects_non_finite_metrics(self) -> None:
@@ -89,7 +103,7 @@ class V2TrainingCompletionTest(unittest.TestCase):
             metrics["best_mAP"] = float("nan")
             metrics_path.write_text(json.dumps(metrics), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "Non-finite"):
-                validate_training_completion(run_root)
+                validate_training_completion(run_root, decision=self.decision())
 
     def test_rejects_cuda_failure_marker(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -98,14 +112,24 @@ class V2TrainingCompletionTest(unittest.TestCase):
                 "RuntimeError: CUDA out of memory", encoding="utf-8"
             )
             with self.assertRaisesRegex(ValueError, "CUDA failure marker"):
-                validate_training_completion(run_root)
+                validate_training_completion(run_root, decision=self.decision())
 
     def test_rejects_missing_required_artifact(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             run_root = self.create_run(Path(directory))
             (run_root / "logs/transfer_report.json").unlink()
             with self.assertRaisesRegex(FileNotFoundError, "transfer_report"):
-                validate_training_completion(run_root)
+                validate_training_completion(run_root, decision=self.decision())
+
+    def test_rejects_metrics_that_do_not_match_approved_epochs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root = self.create_run(Path(directory))
+            metrics_path = run_root / "metrics/metrics_v2.json"
+            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+            metrics["configured_epochs"] = 30
+            metrics_path.write_text(json.dumps(metrics), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "approved target_epochs"):
+                validate_training_completion(run_root, decision=self.decision())
 
 
 if __name__ == "__main__":

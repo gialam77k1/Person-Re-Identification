@@ -51,6 +51,20 @@ def build_gate(
     check("base_checkpoint_checksum", base_checkpoint.is_file() and sha256(base_checkpoint) == expected_base_sha, sha256(base_checkpoint) if base_checkpoint.is_file() else None, expected_base_sha)
     check("candidate_checkpoint", candidate_checkpoint.is_file() and candidate_checkpoint.stat().st_size > 0, candidate_checkpoint.stat().st_size if candidate_checkpoint.is_file() else 0, ">0 bytes")
     check("training_release", training.get("release_id") == release_id and training.get("base_release_id") == base_release, {"release": training.get("release_id"), "base": training.get("base_release_id")}, {"release": release_id, "base": base_release})
+    approved_epochs = int(decision.get("target_epochs", 0))
+    configured_epochs = int(config.get("train", {}).get("epochs", 0))
+    training_epochs = int(training.get("configured_epochs", 0))
+    check(
+        "approved_epochs",
+        approved_epochs > 0
+        and approved_epochs == configured_epochs == training_epochs,
+        {
+            "decision": approved_epochs,
+            "config": configured_epochs,
+            "training": training_epochs,
+        },
+        "all equal and positive",
+    )
     check("mlflow_run", bool(mlflow_run.get("run_id")) and mlflow_run.get("status") == "FINISHED", {"run_id": mlflow_run.get("run_id"), "status": mlflow_run.get("status")}, {"run_id": "non-empty", "status": "FINISHED"})
     check("evaluation_release", evaluation.get("release_id") == release_id, evaluation.get("release_id"), release_id)
     check("valid_queries", int(evaluation.get("valid_queries", 0)) >= int(policy["quality"]["minimum_valid_queries"]), evaluation.get("valid_queries"), {"min": policy["quality"]["minimum_valid_queries"]})

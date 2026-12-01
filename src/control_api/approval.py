@@ -9,7 +9,11 @@ from typing import Any
 
 import yaml
 
-from src.retraining_decision_gate import build_retraining_decision
+from src.retraining_decision_gate import (
+    build_retraining_decision,
+    target_epoch_policy,
+    validate_target_epochs,
+)
 
 
 class ApprovalEvidenceError(ValueError):
@@ -39,6 +43,7 @@ def create_approved_decision(
     source_release: str,
     target_release: str,
     dataset: str,
+    target_epochs: int,
     dataset_revision: str = "",
     evidence_run_id: str,
     evidence_artifact: str,
@@ -69,6 +74,12 @@ def create_approved_decision(
             raise ApprovalEvidenceError(f"Evidence checksum mismatch for {role}.")
     effective_policy = copy.deepcopy(policy)
     effective_policy.setdefault("candidate", {})["base_release_id"] = source_release
+    try:
+        effective_policy["candidate"]["target_epochs"] = validate_target_epochs(
+            target_epochs, policy
+        )
+    except (TypeError, ValueError) as exc:
+        raise ApprovalEvidenceError(str(exc)) from exc
     decision = build_retraining_decision(drift, evaluation, effective_policy, actor)
     if decision.get("status") != "RETRAIN_APPROVED":
         raise ApprovalEvidenceError(
@@ -98,3 +109,7 @@ def create_approved_decision(
 
 def load_policy(path: Path) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def approval_epoch_policy(policy: dict[str, Any]) -> dict[str, int]:
+    return target_epoch_policy(policy)

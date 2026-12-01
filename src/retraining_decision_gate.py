@@ -14,6 +14,29 @@ def _check(actual: Any, expected: Any, passed: bool) -> dict[str, Any]:
     return {"actual": actual, "expected": expected, "passed": bool(passed)}
 
 
+def target_epoch_policy(policy: dict[str, Any]) -> dict[str, int]:
+    candidate = policy.get("candidate", {})
+    default = int(candidate.get("target_epochs", 0))
+    minimum = int(candidate.get("minimum_target_epochs", default))
+    maximum = int(candidate.get("maximum_target_epochs", default))
+    if minimum < 1 or maximum < minimum or not minimum <= default <= maximum:
+        raise ValueError("Retraining epoch policy is invalid")
+    return {"minimum": minimum, "default": default, "maximum": maximum}
+
+
+def validate_target_epochs(value: int, policy: dict[str, Any]) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("target_epochs must be an integer")
+    epochs = value
+    bounds = target_epoch_policy(policy)
+    if not bounds["minimum"] <= epochs <= bounds["maximum"]:
+        raise ValueError(
+            "target_epochs must be between "
+            f"{bounds['minimum']} and {bounds['maximum']}"
+        )
+    return epochs
+
+
 def build_retraining_decision(
     drift_report: dict[str, Any],
     evaluation_report: dict[str, Any],
@@ -114,7 +137,9 @@ def build_retraining_decision(
         "base_release_id": expected_release,
         "target_dataset": expected_dataset,
         "target_dataset_version": candidate["target_dataset_version"],
-        "target_epochs": int(candidate["target_epochs"]),
+        "target_epochs": validate_target_epochs(
+            int(candidate["target_epochs"]), policy
+        ),
         "evidence_valid": evidence_valid,
         "drift_triggered": drift_triggered,
         "quality_triggered": quality_triggered,

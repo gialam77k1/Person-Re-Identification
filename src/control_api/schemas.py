@@ -27,6 +27,12 @@ class ActorRequest(BaseModel):
     actor: str = Field(min_length=1, max_length=100)
 
 
+class RetrainingApprovalRequest(ActorRequest):
+    # Exact bounds come from retraining_decision.yaml. This broad validation
+    # rejects invalid types and pathological values without duplicating policy.
+    target_epochs: int = Field(gt=0, le=1000, strict=True)
+
+
 class InboxImportResponse(BaseModel):
     created: bool
     batch: dict[str, Any]
