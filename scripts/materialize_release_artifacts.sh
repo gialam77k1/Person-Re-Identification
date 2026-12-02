@@ -15,6 +15,7 @@ cd "${ROOT_DIR}"
 
 if [[ -n "${CANDIDATE_REPORTS_ROOT}" ]]; then
   candidate_lock="${CANDIDATE_REPORTS_ROOT}/dvc.lock"
+  candidate_params="${CANDIDATE_REPORTS_ROOT}/params.yaml"
   publication="${CANDIDATE_REPORTS_ROOT}/artifacts/pipeline/${RELEASE_SLUG}/release/dvc_publication.json"
   test -s "${candidate_lock}"
   test -s "${publication}"
@@ -22,6 +23,18 @@ if [[ -n "${CANDIDATE_REPORTS_ROOT}" ]]; then
     --publication "${publication}" \
     --release-id "${RELEASE_ID}" \
     --release-slug "${RELEASE_SLUG}")"
+  params_args=(
+    --base params.yaml
+    --lock "${candidate_lock}"
+    --release-id "${RELEASE_ID}"
+    --release-slug "${RELEASE_SLUG}"
+    --output params.yaml
+  )
+  if [[ -s "${candidate_params}" ]]; then
+    params_args+=(--snapshot "${candidate_params}")
+  fi
+  conda run --no-capture-output -n reid python -m src.materialize_candidate_params \
+    "${params_args[@]}"
   cp "${candidate_lock}" dvc.lock
 else
   stage="package_triton"

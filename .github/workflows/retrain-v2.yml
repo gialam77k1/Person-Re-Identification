@@ -562,6 +562,7 @@ jobs:
             ${{ env.V2_PIPELINE_ROOT }}/release/*.json
             configs/model_validation_v2.yaml
             dvc.lock
+            params.yaml
           if-no-files-found: error
           retention-days: 30
 
