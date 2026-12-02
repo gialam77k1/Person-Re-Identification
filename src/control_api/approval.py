@@ -73,17 +73,34 @@ def create_approved_decision(
         if content is None or sha256_bytes(content) != spec.get("sha256"):
             raise ApprovalEvidenceError(f"Evidence checksum mismatch for {role}.")
     effective_policy = copy.deepcopy(policy)
-    effective_policy.setdefault("candidate", {})["base_release_id"] = source_release
+    candidate_policy = effective_policy.setdefault("candidate", {})
+    # The YAML contains bootstrap defaults only.  Approval must bind the gate
+    # to the immutable cycle/evidence being reviewed so iterative releases and
+    # newly imported domains are not compared with the original v1/Duke values.
+    candidate_policy["base_release_id"] = source_release
+    candidate_policy["target_dataset"] = dataset
+    candidate_policy["target_dataset_version"] = (
+        dataset_revision
+        or str(manifest.get("dataset_dvc_revision") or "")
+        or dataset
+    )
     try:
-        effective_policy["candidate"]["target_epochs"] = validate_target_epochs(
+        candidate_policy["target_epochs"] = validate_target_epochs(
             target_epochs, policy
         )
     except (TypeError, ValueError) as exc:
         raise ApprovalEvidenceError(str(exc)) from exc
     decision = build_retraining_decision(drift, evaluation, effective_policy, actor)
     if decision.get("status") != "RETRAIN_APPROVED":
+        failed_checks = [
+            name
+            for name, check in decision.get("evidence_checks", {}).items()
+            if not check.get("passed", False)
+        ]
+        reason = f"; failed evidence checks: {', '.join(failed_checks)}" if failed_checks else ""
         raise ApprovalEvidenceError(
-            f"Decision gate returned {decision.get('status')}, retraining remains blocked."
+            f"Decision gate returned {decision.get('status')}{reason}; "
+            "retraining remains blocked."
         )
     approved_at = datetime.now(timezone.utc).isoformat()
     if dataset_revision:

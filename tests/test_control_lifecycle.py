@@ -149,7 +149,7 @@ class LifecycleControllerTest(unittest.TestCase):
         stored = self.store.get_retraining_decision(cycle["id"])
         self.assertEqual(stored["decision"]["status"], "RETRAIN_APPROVED")
         self.assertEqual(stored["decision"]["target_epochs"], 20)
-        self.assertEqual(stored["decision"]["target_dataset_version"], "dukemtmc-reid")
+        self.assertEqual(stored["decision"]["target_dataset_version"], "abc.dir")
 
     def test_approval_rejects_cycle_without_uploaded_evidence(self) -> None:
         cycle, _ = self.lifecycle.start(
