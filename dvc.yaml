@@ -502,7 +502,6 @@ stages:
       - src/validate_v2_dvc_release.py
       - configs/catastrophic_forgetting.yaml
       - configs/model_validation_v2.yaml
-      - model_releases/market1501-vit-bnneck/v1/model_manifest.json
       - artifacts/cross-domain/market1501-v1-on-duke/metrics/v1_on_duke.json
       - ${v2_pipeline.preprocessing_contract}
       - artifacts/pipeline/${v2_pipeline.release_slug}/validate/data_manifest.json
@@ -511,6 +510,7 @@ stages:
       - artifacts/pipeline/${v2_pipeline.release_slug}/checkpoint/mlflow_run.json
       - artifacts/pipeline/${v2_pipeline.release_slug}/evaluate_duke/metrics/evaluation_duke.json
       - artifacts/pipeline/${v2_pipeline.release_slug}/evaluate_market1501/metrics/evaluation_market1501.json
+      - artifacts/pipeline/${v2_pipeline.release_slug}/evaluate_market1501_source/metrics/evaluation_market1501.json
       - artifacts/pipeline/${v2_pipeline.release_slug}/onnx/exports/model_embedding.onnx
       - artifacts/pipeline/${v2_pipeline.release_slug}/onnx/exports/model_embedding.onnx.data
       - artifacts/pipeline/${v2_pipeline.release_slug}/onnx/exports/onnx_export_manifest.json

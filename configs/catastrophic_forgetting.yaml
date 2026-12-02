@@ -9,6 +9,10 @@ target_improvement:
 
 market1501_retention:
   baseline_protocol: reranked
+  sampling:
+    protocol: identity-retention-v1
+    identity_ratio: 0.10
+    seed: 42
   rank1_max_absolute_drop: 0.05
   rank5_max_absolute_drop: 0.03
   map_max_absolute_drop: 0.08

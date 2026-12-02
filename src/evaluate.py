@@ -17,6 +17,7 @@ from src.common.config import load_runtime_config
 from src.common.mlflow_utils import get_dvc_revision, get_git_commit
 from src.common.utils import configure_torch_home, ensure_dir, infer_device, save_json, tee_output
 from src.data.dataset import build_dataset_splits, build_transforms
+from src.data.retention_sampling import select_identity_retention_subset
 from src.models.reid_model import build_model_from_config
 from src.reid.cross_domain import evaluate_cross_domain_retrieval
 from src.reid.evaluation import (
@@ -121,6 +122,28 @@ def run_evaluation_command(config: dict, checkpoint_path: str) -> None:
         test_transform=test_transform,
     )
 
+    retention_sample = config["evaluation"].get("retention_sample", {})
+    sampling_metadata: dict | None = None
+    if retention_sample.get("enabled", False):
+        query_samples, gallery_samples, sampling_metadata = select_identity_retention_subset(
+            query_dataset.samples,
+            gallery_dataset.samples,
+            dataset_root=config["data"]["location"]["root"],
+            identity_ratio=float(retention_sample["identity_ratio"]),
+            seed=int(retention_sample["seed"]),
+        )
+        query_dataset.samples = query_samples
+        gallery_dataset.samples = gallery_samples
+        query_dataset.labels = [int(sample["pid"]) for sample in query_samples]
+        gallery_dataset.labels = [int(sample["pid"]) for sample in gallery_samples]
+        print(
+            "Retention subset: "
+            f"{sampling_metadata['selected_identity_count']}/"
+            f"{sampling_metadata['eligible_identity_count']} identities, "
+            f"{len(query_dataset)} query, {len(gallery_dataset)} gallery, "
+            f"sha256={sampling_metadata['subset_sha256']}"
+        )
+
     query_loader = DataLoader(
         query_dataset,
         batch_size=config["data"]["eval_batch_size"],
@@ -182,6 +205,7 @@ def run_evaluation_command(config: dict, checkpoint_path: str) -> None:
         "use_rerank": bool(config["evaluation"].get("use_rerank", False)),
         "query_count": len(query_dataset),
         "gallery_count": len(gallery_dataset),
+        "sampling": sampling_metadata,
         "valid_queries": base_results["valid_queries"],
         "rank1_base": base_results["rank1"],
         "rank5_base": base_results["rank5"],

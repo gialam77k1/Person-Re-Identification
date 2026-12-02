@@ -175,9 +175,21 @@ class RetrainV2WorkflowTest(unittest.TestCase):
     def test_forgetting_thresholds_are_versioned_outside_workflow(self) -> None:
         self.assertIn("configs/catastrophic_forgetting.yaml", self.text)
         self.assertNotIn("rank1_min_absolute_gain:", self.text)
-        self.assertIn("model_releases/market1501-vit-bnneck/v1/model_manifest.json", self.text)
+        self.assertIn('--market1501-baseline "${MARKET1501_SOURCE_REPORT}"', self.text)
+        self.assertIn("MARKET1501_SOURCE_EVAL_CONFIG", self.text)
+        self.assertIn("MARKET1501_SOURCE_REPORT", self.text)
         self.assertIn("evaluation_duke.json", self.text)
         self.assertIn("evaluation_market1501.json", self.text)
+
+    def test_retention_compares_source_and_candidate_on_same_sampled_protocol(self) -> None:
+        config = yaml.safe_load((ROOT / "configs/market1501_v2_eval.yaml").read_text(encoding="utf-8"))
+        sampling = config["evaluation"]["retention_sample"]
+        self.assertTrue(sampling["enabled"])
+        self.assertEqual(float(sampling["identity_ratio"]), 0.10)
+        self.assertEqual(int(sampling["seed"]), 42)
+        self.assertIn('CHECKPOINT="$BASE_CHECKPOINT"', self.text)
+        self.assertIn("'${{ inputs.source_release }}'", self.text)
+        self.assertIn("evaluate_market1501_source/metrics/evaluation_market1501.json", (ROOT / "dvc.yaml").read_text(encoding="utf-8"))
 
     def test_changed_shell_scripts_have_valid_syntax(self) -> None:
         for script in (

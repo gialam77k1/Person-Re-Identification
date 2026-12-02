@@ -39,6 +39,12 @@ model:
   use_auxiliary_branch_loss: true
 
 evaluation:
+  # Temporary retention protocol: evaluate a deterministic 10% identity subset.
+  # Source champion and candidate must report the same subset checksum.
+  retention_sample:
+    enabled: true
+    identity_ratio: 0.10
+    seed: 42
   use_rerank: true
   rerank_k1: 20
   rerank_k2: 6

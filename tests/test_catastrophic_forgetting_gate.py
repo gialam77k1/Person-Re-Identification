@@ -17,6 +17,11 @@ class CatastrophicForgettingGateTest(unittest.TestCase):
             },
             "market1501_retention": {
                 "baseline_protocol": "reranked",
+                "sampling": {
+                    "protocol": "identity-retention-v1",
+                    "identity_ratio": 0.10,
+                    "seed": 42,
+                },
                 "rank1_max_absolute_drop": 0.05,
                 "rank5_max_absolute_drop": 0.03,
                 "map_max_absolute_drop": 0.08,
@@ -26,7 +31,7 @@ class CatastrophicForgettingGateTest(unittest.TestCase):
         }
 
     def candidate(self, dataset: str, metrics: dict) -> dict:
-        return {
+        report = {
             "release_id": "model:v2",
             "dataset": dataset,
             "checkpoint_sha256": "a" * 64,
@@ -37,6 +42,33 @@ class CatastrophicForgettingGateTest(unittest.TestCase):
             "valid_queries": 100,
             **metrics,
         }
+        if dataset == "market1501":
+            report["sampling"] = self.sampling()
+        return report
+
+    @staticmethod
+    def sampling(subset_sha256: str = "d" * 64) -> dict:
+        return {
+            "enabled": True,
+            "protocol": "identity-retention-v1",
+            "identity_ratio": 0.10,
+            "seed": 42,
+            "selected_identity_count": 75,
+            "sampled_query_count": 337,
+            "sampled_gallery_count": 1591,
+            "subset_sha256": subset_sha256,
+        }
+
+    def baseline(self) -> dict:
+        return {
+            "release_id": "model:v1",
+            "dataset": "market1501",
+            "dataset_dvc_revision": "market1501.dir",
+            "sampling": self.sampling(),
+            "protocols": {
+                "reranked": {"rank1": 0.92, "rank5": 0.96, "mAP": 0.88, "mINP": 0.74}
+            },
+        }
 
     def build(self, market_rank1: float = 0.89, msmt_map: float = 0.25):
         return build_forgetting_gate(
@@ -45,11 +77,7 @@ class CatastrophicForgettingGateTest(unittest.TestCase):
                 "dukemtmc-reid",
                 {"rank1": 0.25, "rank5": 0.40, "mAP": msmt_map, "mINP": 0.15},
             ),
-            market1501_v1_manifest={
-                "quality_metrics": {
-                    "reranked": {"rank1": 0.92, "rank5": 0.96, "mAP": 0.88, "mINP": 0.74}
-                }
-            },
+            market1501_baseline=self.baseline(),
             market1501_v2=self.candidate(
                 "market1501", {"rank1": market_rank1, "rank5": 0.94, "mAP": 0.83, "mINP": 0.67}
             ),
@@ -68,6 +96,26 @@ class CatastrophicForgettingGateTest(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertIn("market1501_rank1_retention", report["failed_checks"])
 
+    def test_rejects_different_market1501_retention_subsets(self) -> None:
+        candidate = self.candidate(
+            "market1501", {"rank1": 0.89, "rank5": 0.94, "mAP": 0.83, "mINP": 0.67}
+        )
+        candidate["sampling"] = self.sampling("e" * 64)
+        report = build_forgetting_gate(
+            duke_v1={"rank1": 0.10, "rank5": 0.20, "mAP": 0.10, "mINP": 0.05},
+            duke_v2=self.candidate(
+                "dukemtmc-reid",
+                {"rank1": 0.25, "rank5": 0.40, "mAP": 0.25, "mINP": 0.15},
+            ),
+            market1501_baseline=self.baseline(),
+            market1501_v2=candidate,
+            policy=self.policy(),
+            policy_sha256="c" * 64,
+            mlflow_run_id="run-1",
+        )
+        self.assertFalse(report["passed"])
+        self.assertIn("market1501_same_retention_subset", report["failed_checks"])
+
     def test_rejects_non_finite_metrics(self) -> None:
         report = self.build(msmt_map=math.nan)
         self.assertFalse(report["passed"])
@@ -80,7 +128,7 @@ class CatastrophicForgettingGateTest(unittest.TestCase):
                 "msmt17-demo",
                 {"rank1": 0.25, "rank5": 0.40, "mAP": 0.25, "mINP": 0.15},
             ),
-            market1501_v1_manifest={"quality_metrics": {"reranked": {"rank1": 0.92, "rank5": 0.96, "mAP": 0.88, "mINP": 0.74}}},
+            market1501_baseline=self.baseline(),
             market1501_v2=self.candidate("market1501", {"rank1": 0.89, "rank5": 0.94, "mAP": 0.83, "mINP": 0.67}),
             policy=self.policy(), policy_sha256="c" * 64, mlflow_run_id="run-1",
         )
@@ -92,7 +140,7 @@ class CatastrophicForgettingGateTest(unittest.TestCase):
         candidate = self.candidate("dukemtmc-reid", {"rank1": 0.25, "rank5": 0.40, "mAP": 0.25, "mINP": 0.15})
         report = build_forgetting_gate(
             duke_v1=baseline, duke_v2=candidate,
-            market1501_v1_manifest={"quality_metrics": {"reranked": {"rank1": 0.92, "rank5": 0.96, "mAP": 0.88, "mINP": 0.74}}},
+            market1501_baseline=self.baseline(),
             market1501_v2=self.candidate("market1501", {"rank1": 0.89, "rank5": 0.94, "mAP": 0.83, "mINP": 0.67}),
             policy=self.policy(), policy_sha256="c" * 64, mlflow_run_id="run-1",
         )
