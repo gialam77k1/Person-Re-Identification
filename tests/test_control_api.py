@@ -32,6 +32,21 @@ class FakeDispatcher:
         return {}
 
 
+class CapturingApprovalLifecycle:
+    def __init__(self) -> None:
+        self.approvals: list[tuple[str, str, int]] = []
+
+    def approve_retraining(
+        self, cycle_id: str, actor: str, target_epochs: int
+    ) -> dict[str, Any]:
+        self.approvals.append((cycle_id, actor, target_epochs))
+        return {
+            "id": cycle_id,
+            "status": "RUNNING",
+            "target_epochs": target_epochs,
+        }
+
+
 class ControlApiTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -62,6 +77,7 @@ class ControlApiTest(unittest.IsolatedAsyncioTestCase):
         self.store = CycleStore(settings.database_path)
         lifecycle = LifecycleController(settings, self.store, FakeDispatcher())
         self.app = create_app(settings, self.store, FakeOverview(), lifecycle)
+        self.settings = settings
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -137,6 +153,30 @@ class ControlApiTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(missing.status_code, 422)
         self.assertEqual(fractional.status_code, 422)
+
+    async def test_approve_retraining_forwards_target_epochs(self) -> None:
+        lifecycle = CapturingApprovalLifecycle()
+        app = create_app(
+            self.settings,
+            self.store,
+            FakeOverview(),
+            lifecycle,  # type: ignore[arg-type]
+        )
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/control/cycles/cycle-v3/approve-retraining",
+                json={"actor": "reviewer", "target_epochs": 10},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["target_epochs"], 10)
+        self.assertEqual(
+            lifecycle.approvals,
+            [("cycle-v3", "reviewer", 10)],
+        )
 
     async def test_runner_callback_requires_token_and_updates_live_progress(self) -> None:
         created = await self.request(
