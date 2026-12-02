@@ -47,6 +47,17 @@ class ReleaseWorkflowTest(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("configs/model_validation_v2.yaml", retraining)
+        self.assertIn("            params.yaml", retraining)
+
+    def test_release_restores_candidate_params_before_dvc_pull(self) -> None:
+        script = (ROOT / "scripts/materialize_release_artifacts.sh").read_text(
+            encoding="utf-8"
+        )
+        restore = script.index("src.materialize_candidate_params")
+        copy_lock = script.index('cp "${candidate_lock}" dvc.lock')
+        pull = script.index('dvc_local.sh pull --with-deps "${stage}"')
+        self.assertLess(restore, copy_lock)
+        self.assertLess(copy_lock, pull)
 
     def test_release_failures_are_reported_to_control_center(self) -> None:
         job = self.workflow["jobs"]["report-release-failure"]
