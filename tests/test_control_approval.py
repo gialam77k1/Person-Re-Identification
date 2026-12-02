@@ -75,6 +75,38 @@ class ControlApprovalTest(unittest.TestCase):
                 evidence_artifact="mlops-evidence-cycle-1",
             )
 
+    def test_backend_binds_policy_to_iterative_cycle_dataset(self) -> None:
+        dataset = "msmt17-demo-1500-6cam"
+        revision = "f" * 64
+        self.evaluation["dataset"] = dataset
+        self.evaluation["dataset_dvc_revision"] = revision
+        files = self.files()
+        manifest = json.loads(files["evidence_manifest.json"])
+        manifest["dataset"] = dataset
+        manifest["dataset_dvc_revision"] = revision
+        files["evidence_manifest.json"] = json.dumps(manifest).encode()
+
+        decision = create_approved_decision(
+            files=files,
+            policy=self.policy,
+            cycle_id="cycle-1",
+            actor="reviewer",
+            target_epochs=10,
+            source_release=self.release,
+            target_release="market1501-duke-vit-bnneck:v3",
+            dataset=dataset,
+            dataset_revision=revision,
+            evidence_run_id="123",
+            evidence_artifact="mlops-evidence-cycle-1",
+        )
+
+        self.assertEqual(decision["status"], "RETRAIN_APPROVED")
+        self.assertEqual(decision["target_dataset"], dataset)
+        self.assertEqual(decision["target_dataset_version"], revision)
+        self.assertEqual(decision["base_release_id"], self.release)
+        self.assertEqual(decision["target_release_id"], "market1501-duke-vit-bnneck:v3")
+        self.assertEqual(decision["target_epochs"], 10)
+
 
 if __name__ == "__main__":
     unittest.main()
