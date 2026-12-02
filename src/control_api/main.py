@@ -292,9 +292,9 @@ def create_app(
     return api
 
 
-def _lifecycle_action(callback, cycle_id: str, actor: str) -> dict:
+def _lifecycle_action(callback, cycle_id: str, actor: str, *args) -> dict:
     try:
-        return callback(cycle_id, actor)
+        return callback(cycle_id, actor, *args)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Cycle not found") from exc
     except InvalidTransitionError as exc:
