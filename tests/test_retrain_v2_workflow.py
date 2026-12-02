@@ -171,6 +171,20 @@ class RetrainV2WorkflowTest(unittest.TestCase):
         self.assertLess(publication, registration)
         self.assertIn("--dvc-publication", self.text)
         self.assertIn("--mlflow-run", self.text)
+        self.assertIn('--checkpoint "${V2_PIPELINE_ROOT}/checkpoint/best_model.pth"', self.text)
+
+    def test_iterative_checkpoint_publication_happens_only_after_gates(self) -> None:
+        config = yaml.safe_load((ROOT / "configs/duke_v2_train.yaml").read_text(encoding="utf-8"))
+        publisher = (ROOT / "scripts/publish_v2_artifacts.sh").read_text(encoding="utf-8")
+        self.assertFalse(config["logging"]["log_checkpoints_to_mlflow"])
+        self.assertIn('dvc_local.sh add "${BEST_CHECKPOINT}"', publisher)
+        self.assertNotIn('dvc_local.sh add "${BEST_CHECKPOINT}" "${LAST_CHECKPOINT}"', publisher)
+        self.assertNotIn('"${LAST_CHECKPOINT}.dvc"', publisher)
+        quality_gate = self.text.index("src.catastrophic_forgetting_gate")
+        publication = self.text.index("publish_v2_artifacts.sh")
+        registration = self.text.index("src.register_retraining_candidate")
+        self.assertLess(quality_gate, publication)
+        self.assertLess(publication, registration)
 
     def test_forgetting_thresholds_are_versioned_outside_workflow(self) -> None:
         self.assertIn("configs/catastrophic_forgetting.yaml", self.text)

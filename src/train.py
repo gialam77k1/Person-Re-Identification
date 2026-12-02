@@ -828,14 +828,17 @@ def run_training(config: dict) -> None:
                 }
             )
             mlflow.log_artifact(str(saved_metrics), artifact_path="metrics")
-            mlflow.log_artifact(
-                str(Path(config["artifacts"]["checkpoints_dir"]) / "best_model.pth"),
-                artifact_path="checkpoints",
-            )
-            mlflow.log_artifact(
-                str(Path(config["artifacts"]["checkpoints_dir"]) / "last_model.pth"),
-                artifact_path="checkpoints",
-            )
+            if config.get("logging", {}).get("log_checkpoints_to_mlflow", True):
+                mlflow.log_artifact(
+                    str(Path(config["artifacts"]["checkpoints_dir"]) / "best_model.pth"),
+                    artifact_path="checkpoints",
+                )
+                mlflow.log_artifact(
+                    str(Path(config["artifacts"]["checkpoints_dir"]) / "last_model.pth"),
+                    artifact_path="checkpoints",
+                )
+            else:
+                mlflow.set_tag("checkpoint.publication_policy", "after-validation-best-only")
     except Exception:
         run_status = "FAILED"
         raise

@@ -9,6 +9,7 @@ from src.register_retraining_candidate import (
     build_lineage_tags,
     sha256 as registry_sha256,
     validate_candidate_inputs,
+    validated_checkpoint,
 )
 from src.retraining_validation_gate import build_gate, sha256
 
@@ -81,9 +82,35 @@ class RetrainingCandidateTest(unittest.TestCase):
                 "dvc": {"remote": "minio", "stage": "v2_package_triton"},
             }
             tags = build_lineage_tags(manifest, validation_path, manifest_path, publication)
-            self.assertEqual(tags["dvc.duke.revision"], "msmt.dir")
+            self.assertEqual(tags["dvc.target.revision"], "msmt.dir")
+            self.assertEqual(tags["metrics.target.mAP"], "0.6")
             self.assertEqual(tags["metrics.market1501.mAP"], "0.8")
             self.assertEqual(tags["registry.alias.policy"], "candidate-only")
+
+    def test_registry_accepts_dynamic_target_metrics_and_validates_best_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint = Path(directory) / "best_model.pth"
+            checkpoint.write_bytes(b"validated candidate")
+            digest = registry_sha256(checkpoint)
+            manifest = {
+                "model": {"training_dataset": "msmt17-demo"},
+                "source": {
+                    "git_commit": "release",
+                    "training_git_commit": "training",
+                    "config_sha256": "a" * 64,
+                    "dataset_revisions": {"target": "target.dir", "market1501": "market.dir"},
+                },
+                "quality_metrics": {
+                    "target": {"dataset": "msmt17-demo", "rank1": 0.7, "rank5": 0.8, "mAP": 0.6, "mINP": 0.5},
+                    "market1501": {"rank1": 0.9, "rank5": 0.95, "mAP": 0.8, "mINP": 0.7},
+                },
+                "files": [{"role": "pytorch_checkpoint", "sha256": digest}],
+            }
+            result = validated_checkpoint(manifest, checkpoint)
+            self.assertEqual(result["sha256"], digest)
+            checkpoint.write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                validated_checkpoint(manifest, checkpoint)
 
 
 if __name__ == "__main__":

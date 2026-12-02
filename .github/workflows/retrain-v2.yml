@@ -345,7 +345,7 @@ jobs:
           bash -n scripts/evaluate_market1501_v2.sh
           bash -n scripts/evaluate_v2_dual_domain.sh
 
-      - name: Restore completed training run from MLflow
+      - name: Restore completed training run from local workspace or MLflow
         id: restore
         if: ${{ inputs.resume_training_run_id != '' }}
         run: |
@@ -526,12 +526,13 @@ jobs:
       - name: Register MLflow candidate alias
         id: registry
         run: |
-          python scripts/control_callback.py "${{ inputs.cycle_id }}" register_candidate RUNNING --detail "Registering validated MLflow candidate"
+          python scripts/control_callback.py "${{ inputs.cycle_id }}" register_candidate RUNNING --detail "Publishing validated best checkpoint and registering MLflow candidate"
           conda run --no-capture-output -n reid python -m src.register_retraining_candidate \
             --manifest "${V2_PIPELINE_ROOT}/release/model_manifest.json" \
             --validation-report "${V2_PIPELINE_ROOT}/release/validation_report.json" \
             --dvc-publication "${V2_PIPELINE_ROOT}/release/dvc_publication.json" \
             --mlflow-run "${V2_PIPELINE_ROOT}/checkpoint/mlflow_run.json" \
+            --checkpoint "${V2_PIPELINE_ROOT}/checkpoint/best_model.pth" \
             --alias candidate \
             --output "${V2_ROOT}/release/registration_result.json"
           python scripts/control_callback.py "${{ inputs.cycle_id }}" register_candidate PASS --progress 1 --detail "MLflow candidate alias assigned" --metrics-file "${V2_ROOT}/release/registration_result.json"

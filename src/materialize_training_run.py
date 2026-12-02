@@ -15,6 +15,38 @@ ARTIFACT_PATHS = {
     "provenance/transfer_report.json": "logs/transfer_report.json",
 }
 LAST_CHECKPOINT_ARTIFACT = "checkpoints/last_model.pth"
+LOCAL_REQUIRED_PATHS = {
+    **{destination: artifact for artifact, destination in ARTIFACT_PATHS.items()},
+    LAST_CHECKPOINT_ARTIFACT: LAST_CHECKPOINT_ARTIFACT,
+}
+
+
+def reuse_local_training_run(
+    *, run_id: str, release_id: str, run_root: Path
+) -> dict[str, Any] | None:
+    paths = {relative: run_root / relative for relative in LOCAL_REQUIRED_PATHS}
+    if not all(path.is_file() and path.stat().st_size > 0 for path in paths.values()):
+        return None
+
+    run_metadata = json.loads(paths["logs/mlflow_run.json"].read_text(encoding="utf-8"))
+    metrics = json.loads(paths["metrics/metrics_v2.json"].read_text(encoding="utf-8"))
+    if run_metadata.get("run_id") != run_id or run_metadata.get("status") != "FINISHED":
+        raise ValueError("Local training artifacts do not match the requested finished MLflow run.")
+    if str(metrics.get("release_id")) != release_id:
+        raise ValueError("Local training metrics do not match the requested release.")
+
+    report = {
+        "status": "PASS",
+        "mode": "resume_post_training_local",
+        "run_id": run_id,
+        "mlflow_run_id": run_id,
+        "release_id": release_id,
+        "last_checkpoint_source": "local runner workspace",
+        "restored": {source: str(paths[destination]) for destination, source in LOCAL_REQUIRED_PATHS.items()},
+    }
+    output = run_root / "logs" / "training_restore_report.json"
+    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    return report
 
 
 def materialize_training_run(
@@ -26,6 +58,12 @@ def materialize_training_run(
     client: Any | None = None,
     downloader: Callable[[str], str] | None = None,
 ) -> dict[str, Any]:
+    local_report = reuse_local_training_run(
+        run_id=run_id, release_id=release_id, run_root=run_root
+    )
+    if local_report is not None:
+        return local_report
+
     mlflow_module = None
     if client is None or downloader is None:
         import mlflow as mlflow_module
@@ -74,7 +112,7 @@ def materialize_training_run(
     restored[LAST_CHECKPOINT_ARTIFACT] = str(last_destination)
     report = {
         "status": "PASS",
-        "mode": "resume_post_training",
+        "mode": "resume_post_training_mlflow",
         "run_id": run_id,
         "mlflow_run_id": run_id,
         "release_id": release_id,
@@ -88,7 +126,7 @@ def materialize_training_run(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Restore a completed candidate training run without retraining."
+        description="Reuse local candidate artifacts or restore a completed MLflow run without retraining."
     )
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--release-id", required=True)
