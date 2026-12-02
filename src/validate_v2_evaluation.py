@@ -43,9 +43,16 @@ def validate_report(path: Path, release_id: str, dataset: str) -> dict:
     for key in ("query_count", "gallery_count"):
         if int(report.get(key, 0)) <= 0:
             raise ValueError(f"Evaluation {key} is missing or invalid.")
-    for key in ("checkpoint_sha256", "git_commit", "dataset_dvc_revision"):
+    for key in (
+        "checkpoint_sha256",
+        "git_commit",
+        "evaluation_code_sha256",
+        "dataset_dvc_revision",
+    ):
         if not str(report.get(key, "")).strip():
             raise ValueError(f"Evaluation lineage field {key} is missing.")
+    if len(str(report["evaluation_code_sha256"])) != 64:
+        raise ValueError("Evaluation lineage field evaluation_code_sha256 is invalid.")
     validate_preview_assets(report)
     return report
 

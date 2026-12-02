@@ -36,6 +36,7 @@ class CatastrophicForgettingGateTest(unittest.TestCase):
             "dataset": dataset,
             "checkpoint_sha256": "a" * 64,
             "git_commit": "b" * 40,
+            "evaluation_code_sha256": "e" * 64,
             "dataset_dvc_revision": f"{dataset}.dir",
             "query_count": 100,
             "gallery_count": 200,
@@ -115,6 +116,39 @@ class CatastrophicForgettingGateTest(unittest.TestCase):
         )
         self.assertFalse(report["passed"])
         self.assertIn("market1501_same_retention_subset", report["failed_checks"])
+
+    def test_ignores_unrelated_git_head_but_rejects_different_evaluator_code(self) -> None:
+        target = self.candidate(
+            "dukemtmc-reid",
+            {"rank1": 0.25, "rank5": 0.40, "mAP": 0.25, "mINP": 0.15},
+        )
+        market = self.candidate(
+            "market1501",
+            {"rank1": 0.89, "rank5": 0.94, "mAP": 0.83, "mINP": 0.67},
+        )
+        market["git_commit"] = "c" * 40
+        report = build_forgetting_gate(
+            duke_v1={"rank1": 0.10, "rank5": 0.20, "mAP": 0.10, "mINP": 0.05},
+            duke_v2=target,
+            market1501_baseline=self.baseline(),
+            market1501_v2=market,
+            policy=self.policy(),
+            policy_sha256="c" * 64,
+            mlflow_run_id="run-1",
+        )
+        self.assertTrue(report["passed"])
+        market["evaluation_code_sha256"] = "f" * 64
+        report = build_forgetting_gate(
+            duke_v1={"rank1": 0.10, "rank5": 0.20, "mAP": 0.10, "mINP": 0.05},
+            duke_v2=target,
+            market1501_baseline=self.baseline(),
+            market1501_v2=market,
+            policy=self.policy(),
+            policy_sha256="c" * 64,
+            mlflow_run_id="run-1",
+        )
+        self.assertFalse(report["passed"])
+        self.assertIn("same_evaluation_code", report["failed_checks"])
 
     def test_rejects_non_finite_metrics(self) -> None:
         report = self.build(msmt_map=math.nan)

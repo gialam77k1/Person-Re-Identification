@@ -38,6 +38,7 @@ class V2EvaluationReportTest(unittest.TestCase):
             "gallery_count": 200,
             "checkpoint_sha256": "a" * 64,
             "git_commit": "b" * 40,
+            "evaluation_code_sha256": "d" * 64,
             "dataset_dvc_revision": "c.dir",
             "retrieval_preview": [
                 {"query": asset, "predictions": [], "top1_correct": False}
