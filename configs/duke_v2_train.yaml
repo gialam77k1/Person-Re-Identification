@@ -97,6 +97,10 @@ evaluation:
 logging:
   enable_mlflow: true
   tracking_uri: http://localhost:5000
+  # Iterative candidates stay on the self-hosted runner until every
+  # evaluation/release gate passes. The registry step publishes only the
+  # validated best checkpoint; last_model.pth is recovery-only local state.
+  log_checkpoints_to_mlflow: false
 
 artifacts:
   root: artifacts

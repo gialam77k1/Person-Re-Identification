@@ -100,10 +100,36 @@ class PostTrainingRecoveryTest(unittest.TestCase):
             )
             best = (root / "candidate/checkpoints/best_model.pth").read_bytes()
             last = (root / "candidate/checkpoints/last_model.pth").read_bytes()
-        self.assertEqual(result["mode"], "resume_post_training")
+        self.assertEqual(result["mode"], "resume_post_training_mlflow")
         self.assertEqual(report["run_id"], "run-123")
         self.assertEqual(report["last_checkpoint_source"], "checkpoints/best_model.pth (legacy recovery fallback)")
         self.assertEqual(best, last)
+
+    def test_completed_local_run_is_reused_without_remote_checkpoint_download(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_root = Path(directory) / "candidate"
+            files = {
+                "checkpoints/best_model.pth": b"best",
+                "checkpoints/last_model.pth": b"last",
+                "metrics/metrics_v2.json": json.dumps({"release_id": "model:v4"}).encode(),
+                "logs/effective_config.json": b"{}",
+                "logs/mlflow_run.json": json.dumps({"run_id": "run-v4", "status": "FINISHED"}).encode(),
+                "logs/transfer_report.json": b"{}",
+            }
+            for relative, content in files.items():
+                path = run_root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            result = materialize_training_run(
+                run_id="run-v4",
+                release_id="model:v4",
+                run_root=run_root,
+                tracking_uri="http://unavailable",
+                client=SimpleNamespace(get_run=lambda _: (_ for _ in ()).throw(AssertionError("remote lookup"))),
+                downloader=lambda _: (_ for _ in ()).throw(AssertionError("remote download")),
+            )
+        self.assertEqual(result["mode"], "resume_post_training_local")
+        self.assertEqual(result["last_checkpoint_source"], "local runner workspace")
 
     def test_refuses_failed_or_wrong_release_mlflow_run(self) -> None:
         run = SimpleNamespace(

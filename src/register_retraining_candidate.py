@@ -23,6 +23,21 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def validated_checkpoint(manifest: dict[str, Any], checkpoint_path: Path) -> dict[str, Any]:
+    entry = next(
+        (item for item in manifest.get("files", []) if item.get("role") == "pytorch_checkpoint"),
+        None,
+    )
+    if not isinstance(entry, dict) or len(str(entry.get("sha256", ""))) != 64:
+        raise ValueError("Release manifest is missing the checkpoint checksum.")
+    if not checkpoint_path.is_file() or checkpoint_path.stat().st_size <= 0:
+        raise ValueError(f"Validated best checkpoint is missing or empty: {checkpoint_path}")
+    actual_sha = sha256(checkpoint_path)
+    if actual_sha != entry["sha256"]:
+        raise ValueError("Best checkpoint checksum does not match the validated release manifest.")
+    return {"path": str(checkpoint_path), "sha256": actual_sha, "size_bytes": checkpoint_path.stat().st_size}
+
+
 def validate_candidate_inputs(report: dict, manifest: dict, alias: str) -> tuple[str, str, str]:
     release_id = manifest.get("release", {}).get("release_id")
     if alias != "candidate":
@@ -47,10 +62,11 @@ def build_lineage_tags(
 ) -> dict[str, str]:
     source = manifest.get("source", {})
     revisions = source.get("dataset_revisions", {})
+    target_revision = revisions.get("target") or revisions.get("duke")
     required = {
         "git.commit": source.get("git_commit"),
         "training.git.commit": source.get("training_git_commit"),
-        "dvc.duke.revision": revisions.get("duke"),
+        "dvc.target.revision": target_revision,
         "dvc.market1501.revision": revisions.get("market1501"),
         "config.sha256": source.get("config_sha256"),
     }
@@ -66,9 +82,11 @@ def build_lineage_tags(
     if publication.get("validation_report", {}).get("sha256") != sha256(validation_path):
         raise ValueError("Published validation report checksum does not match.")
 
+    quality_metrics = manifest.get("quality_metrics", {})
+    target_metrics = quality_metrics.get("target") or quality_metrics.get("duke") or {}
+    metric_sets = (("target", target_metrics), ("market1501", quality_metrics.get("market1501", {})))
     metric_tags: dict[str, str] = {}
-    for dataset in ("duke", "market1501"):
-        values = manifest.get("quality_metrics", {}).get(dataset, {})
+    for dataset, values in metric_sets:
         for metric in ("rank1", "rank5", "rank10", "rank20", "mAP", "mINP"):
             value = values.get(metric)
             if metric in {"rank10", "rank20"} and value is None:
@@ -78,6 +96,9 @@ def build_lineage_tags(
             if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
                 raise ValueError(f"Invalid {dataset}.{metric} metric in release manifest.")
             metric_tags[f"metrics.{dataset}.{metric}"] = str(float(value))
+
+    target_dataset = str(target_metrics.get("dataset") or manifest.get("model", {}).get("training_dataset") or "target")
+    metric_tags["metrics.target.dataset"] = target_dataset
 
     checkpoint = next((item for item in manifest.get("files", []) if item.get("role") == "pytorch_checkpoint"), {})
     if len(str(checkpoint.get("sha256", ""))) != 64:
@@ -104,6 +125,7 @@ def main() -> int:
     parser.add_argument("--validation-report", required=True)
     parser.add_argument("--dvc-publication", required=True)
     parser.add_argument("--mlflow-run", required=True)
+    parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--alias", default="candidate")
     parser.add_argument("--output")
     args = parser.parse_args()
@@ -114,6 +136,7 @@ def main() -> int:
     report = read_json(validation_path)
     publication = read_json(publication_path)
     run_metadata = read_json(Path(args.mlflow_run))
+    checkpoint = validated_checkpoint(manifest, Path(args.checkpoint))
     model_name, release_id, run_id = validate_candidate_inputs(report, manifest, args.alias)
     if run_metadata.get("run_id") != run_id or run_metadata.get("status") != "FINISHED":
         raise ValueError("MLflow training run must be FINISHED and match the release manifest.")
@@ -135,8 +158,13 @@ def main() -> int:
         client.log_artifact(run_id, str(path), artifact_path="registry/release")
         # Retain the original location for already-deployed v2 consumers.
         client.log_artifact(run_id, str(path), artifact_path="registry/v2")
+    # This is intentionally the first remote checkpoint publication. It only
+    # happens after evaluation, release validation and DVC publication PASS.
+    client.log_artifact(run_id, checkpoint["path"], artifact_path="checkpoints")
     client.set_tag(run_id, "registry.candidate.release_id", release_id)
     client.set_tag(run_id, "registry.candidate.validation", "PASS")
+    client.set_tag(run_id, "checkpoint.publication_policy", "validated-best-only")
+    client.set_tag(run_id, "checkpoint.best.sha256", checkpoint["sha256"])
 
     try:
         client.get_registered_model(model_name)
@@ -170,6 +198,7 @@ def main() -> int:
         "run_id": run_id,
         "tracking_uri": tracking_uri,
         "source": f"runs:/{run_id}/checkpoints",
+        "checkpoint": checkpoint,
         "lineage_tags": tags,
     }
     if args.output:
