@@ -36,6 +36,7 @@ class PrepareIterativeReleaseTest(unittest.TestCase):
                     target_release="market1501-duke-vit-bnneck:v8",
                     checkpoint="/tmp/champion-v7.pth",
                     run_root="artifacts/duke/market1501-duke-vit-bnneck-v8",
+                    target_epochs=30,
                     dataset_root="/tmp/inbox-v8",
                     dataset_pointer="/tmp/inbox-v8.dvc",
                 )
@@ -50,6 +51,8 @@ class PrepareIterativeReleaseTest(unittest.TestCase):
             self.assertEqual(result["target_version"], 8)
             self.assertEqual(train["release"]["base_release_id"], "market1501-duke-vit-bnneck:v7")
             self.assertEqual(train["release"]["id"], "market1501-duke-vit-bnneck:v8")
+            self.assertEqual(train["train"]["epochs"], 30)
+            self.assertEqual(result["target_epochs"], 30)
             self.assertIsNone(train["transfer"]["expected_checkpoint_epoch"])
             for evaluation in (duke_eval, market_eval):
                 self.assertEqual(evaluation["release"]["base_release_id"], "market1501-duke-vit-bnneck:v7")

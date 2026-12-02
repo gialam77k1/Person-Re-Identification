@@ -18,7 +18,7 @@ class ControlApprovalTest(unittest.TestCase):
             "mAP": 0.01, "mINP": 0.01,
         }
         self.policy = {
-            "policy_name": "test", "candidate": {"base_release_id": self.release, "target_dataset": "dukemtmc-reid", "target_dataset_version": "dukemtmc-reid", "target_epochs": 50},
+            "policy_name": "test", "candidate": {"base_release_id": self.release, "target_dataset": "dukemtmc-reid", "target_dataset_version": "dukemtmc-reid", "target_epochs": 20, "minimum_target_epochs": 10, "maximum_target_epochs": 50},
             "evidence": {"minimum_query_samples": 2000, "minimum_gallery_samples": 17000, "minimum_query_coverage": 0.99, "required_embedding_dim": 512, "require_drift_detected": True},
             "quality": {"retrain_when_any_below": {"rank1": 0.3, "mAP": 0.2, "mINP": 0.1}},
             "approval": {"manual_approval_required": True, "minimum_approver_name_length": 2},
@@ -45,13 +45,13 @@ class ControlApprovalTest(unittest.TestCase):
 
     def test_backend_creates_approved_decision_with_auditable_evidence(self) -> None:
         decision = create_approved_decision(
-            files=self.files(), policy=self.policy, cycle_id="cycle-1", actor="reviewer",
+            files=self.files(), policy=self.policy, cycle_id="cycle-1", actor="reviewer", target_epochs=20,
         source_release=self.release, target_release="market1501-duke-vit-bnneck:v2", dataset="dukemtmc-reid", dataset_revision="f" * 64, evidence_run_id="123",
             evidence_artifact="mlops-evidence-cycle-1",
         )
         self.assertEqual(decision["status"], "RETRAIN_APPROVED")
         self.assertEqual(decision["approved_by"], "reviewer")
-        self.assertEqual(decision["target_epochs"], 50)
+        self.assertEqual(decision["target_epochs"], 20)
         self.assertEqual(decision["target_dataset_version"], "f" * 64)
         self.assertEqual(len(decision["evidence"]["manifest_sha256"]), 64)
 
@@ -60,8 +60,18 @@ class ControlApprovalTest(unittest.TestCase):
         files["drift_report.json"] = b"{}"
         with self.assertRaisesRegex(ApprovalEvidenceError, "checksum"):
             create_approved_decision(
-                files=files, policy=self.policy, cycle_id="cycle-1", actor="reviewer",
+                files=files, policy=self.policy, cycle_id="cycle-1", actor="reviewer", target_epochs=20,
             source_release=self.release, target_release="market1501-duke-vit-bnneck:v2", dataset="dukemtmc-reid", evidence_run_id="123",
+                evidence_artifact="mlops-evidence-cycle-1",
+            )
+
+    def test_backend_rejects_epoch_outside_policy(self) -> None:
+        with self.assertRaisesRegex(ApprovalEvidenceError, "between 10 and 50"):
+            create_approved_decision(
+                files=self.files(), policy=self.policy, cycle_id="cycle-1",
+                actor="reviewer", target_epochs=9, source_release=self.release,
+                target_release="market1501-duke-vit-bnneck:v2",
+                dataset="dukemtmc-reid", evidence_run_id="123",
                 evidence_artifact="mlops-evidence-cycle-1",
             )
 

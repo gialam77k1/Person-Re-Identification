@@ -61,6 +61,10 @@ if [[ -n "${INBOX_DATASET_PATH:-}" ]]; then
     --output-config "${CAPTURE_CONFIG}" \
     --output-pointer "${DATASET_POINTER}" \
     --revision "${INBOX_DATASET_REVISION}" \
+    --evaluation-identity-ratio "${INBOX_EVALUATION_IDENTITY_RATIO:-0.30}" \
+    --min-evaluation-identities "${INBOX_MIN_EVALUATION_IDENTITIES:-30}" \
+    --max-evaluation-identities "${INBOX_MAX_EVALUATION_IDENTITIES:-100}" \
+    --min-train-identities "${INBOX_MIN_TRAIN_IDENTITIES:-50}" \
     --dataset-name "${INBOX_DATASET_NAME:-dukemtmc-reid}"
 fi
 mkdir -p "${MONITORING_ROOT}/textfile" "${MONITORING_ROOT}/reports"

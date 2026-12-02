@@ -17,10 +17,17 @@ class VerifyApprovedDecisionTest(unittest.TestCase):
             "base_release_id": "model:v1",
             "target_release_id": "model:v2",
             "target_dataset": "dukemtmc-reid",
-            "target_epochs": 50,
+            "target_epochs": 20,
             "approved_by": "reviewer",
             "approved_at": "2026-11-06T10:00:00+00:00",
             "evidence": {"manifest_sha256": self.manifest_sha, "workflow_run_id": "123"},
+        }
+        self.policy = {
+            "candidate": {
+                "target_epochs": 20,
+                "minimum_target_epochs": 10,
+                "maximum_target_epochs": 50,
+            }
         }
 
     def test_accepts_decision_bound_to_workflow_and_evidence(self) -> None:
@@ -33,7 +40,7 @@ class VerifyApprovedDecisionTest(unittest.TestCase):
             source_release="model:v1",
             target_release="model:v2",
             dataset="dukemtmc-reid",
-            target_epochs=50,
+            epoch_policy=self.policy,
         )
 
     def test_rejects_boolean_or_tampered_approval(self) -> None:
@@ -48,7 +55,22 @@ class VerifyApprovedDecisionTest(unittest.TestCase):
                 source_release="model:v1",
                 target_release="model:v2",
                 dataset="dukemtmc-reid",
-                target_epochs=50,
+                epoch_policy=self.policy,
+            )
+
+    def test_rejects_epoch_outside_approved_policy(self) -> None:
+        invalid = {**self.decision, "target_epochs": 51}
+        with self.assertRaisesRegex(ValueError, "between 10 and 50"):
+            verify_approved_decision(
+                invalid,
+                self.manifest,
+                decision_sha256=canonical_sha256(invalid),
+                manifest_sha256=self.manifest_sha,
+                cycle_id="cycle-1",
+                source_release="model:v1",
+                target_release="model:v2",
+                dataset="dukemtmc-reid",
+                epoch_policy=self.policy,
             )
 
 

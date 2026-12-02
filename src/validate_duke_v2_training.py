@@ -16,7 +16,6 @@ EXPECTED_RELEASE_ID = "market1501-duke-vit-bnneck:v2"
 EXPECTED_BASE_RELEASE_ID = "market1501-vit-bnneck:v1-dvc"
 EXPECTED_DATASET = "dukemtmc-reid"
 EXPECTED_CHECKPOINT_EPOCH = 48
-EXPECTED_EPOCHS = 50
 EXPECTED_TRAIN_BATCH_SIZE = 16
 EXPECTED_EVAL_BATCH_SIZE = 16
 EXPECTED_QUERY_BATCH_SIZE = 64
@@ -44,6 +43,9 @@ def validate_training_contract(
     ).strip().lower()
     actual_dataset = str(dataset.get("name", "")).strip().lower()
     actual_dataset_revision = str(dataset.get("version", "")).strip()
+    approved_epochs = int(decision.get("target_epochs", 0))
+    if approved_epochs < 1:
+        raise ValueError("Approved decision is missing a positive target_epochs")
     expected_values = {
         "release.id": (release.get("id"), expected_release),
         "release.base_release_id": (
@@ -56,7 +58,7 @@ def validate_training_contract(
             data.get("eval_batch_size"),
             EXPECTED_EVAL_BATCH_SIZE,
         ),
-        "train.epochs": (train.get("epochs"), EXPECTED_EPOCHS),
+        "train.epochs": (train.get("epochs"), approved_epochs),
         "train.progressive_unfreeze.freeze_lower_blocks": (
             progressive.get("freeze_lower_blocks"),
             8,
@@ -126,7 +128,6 @@ def validate_training_contract(
     decision_values = {
         "base_release_id": expected_base,
         "target_dataset": expected_dataset,
-        "target_epochs": EXPECTED_EPOCHS,
     }
     for field, expected in decision_values.items():
         actual = decision.get(field)

@@ -90,6 +90,8 @@ REQUIRE_APPROVED=1 ./scripts/retraining_decision.sh gialam77k1
 ```
 
 Các trạng thái có thể có là `INSUFFICIENT_EVIDENCE`, `NO_RETRAIN`, `REVIEW_REQUIRED` và
-`RETRAIN_APPROVED`. Chỉ trạng thái cuối mới cho phép chạy cấu hình retrain DukeMTMC-reID tối đa 50 epoch.
+`RETRAIN_APPROVED`. Chỉ trạng thái cuối mới cho phép chạy retraining. Số epoch tối đa được chọn
+lúc phê duyệt trong giới hạn policy 10–50 (mặc định 20), được ghi vào approved decision và khóa
+bằng checksum để workflow, preflight và completion validator sử dụng cùng một giá trị.
 Tên người duyệt trong CLI là audit metadata; khi tự động hóa CI/CD cần kết hợp GitHub Environment
 required reviewer để GitHub xác thực danh tính người duyệt.

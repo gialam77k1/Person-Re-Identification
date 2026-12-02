@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import secrets
+from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from src.control_api.approval import approval_epoch_policy, load_policy
 from src.control_api.config import ControlSettings
 from src.control_api.evaluations import EvaluationService
 from src.control_api.github_actions import GitHubActionsClient, WorkflowDispatchError
@@ -20,6 +22,7 @@ from src.control_api.schemas import (
     EventListResponse,
     InboxImportResponse,
     InboxImportRequest,
+    RetrainingApprovalRequest,
     StageUpdateRequest,
 )
 from src.control_api.state import StageStatus
@@ -76,6 +79,14 @@ def create_app(
     @api.get("/control/services")
     async def get_services() -> dict:
         return {"services": overview_service.services()}
+
+    @api.get("/control/retraining-policy")
+    async def get_retraining_policy() -> dict:
+        policy = load_policy(
+            Path(__file__).resolve().parents[2]
+            / "configs/retraining_decision.yaml"
+        )
+        return {"target_epochs": approval_epoch_policy(policy)}
 
     @api.get("/control/evaluations")
     async def get_evaluations() -> dict:
@@ -211,8 +222,15 @@ def create_app(
         return CycleCreateResponse(created=created, cycle=cycle)
 
     @api.post("/control/cycles/{cycle_id}/approve-retraining")
-    async def approve_retraining(cycle_id: str, request: ActorRequest) -> dict:
-        return _lifecycle_action(lifecycle_service.approve_retraining, cycle_id, request.actor)
+    async def approve_retraining(
+        cycle_id: str, request: RetrainingApprovalRequest
+    ) -> dict:
+        return _lifecycle_action(
+            lifecycle_service.approve_retraining,
+            cycle_id,
+            request.actor,
+            request.target_epochs,
+        )
 
     @api.post("/control/cycles/{cycle_id}/promote")
     async def promote(cycle_id: str, request: ActorRequest) -> dict:

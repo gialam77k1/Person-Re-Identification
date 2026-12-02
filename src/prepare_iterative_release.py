@@ -23,7 +23,8 @@ def update_yaml(path: Path, updates: dict) -> None:
 
 def prepare(
     *, source_release: str, target_release: str, checkpoint: str, run_root: str,
-    dataset_root: str | None = None, dataset_pointer: str | None = None,
+    target_epochs: int | None = None, dataset_root: str | None = None,
+    dataset_pointer: str | None = None,
 ) -> dict[str, str | int]:
     match = VERSION.fullmatch(target_release)
     if match is None:
@@ -35,13 +36,18 @@ def prepare(
         "release": {"id": target_release, "base_release_id": source_release},
         "artifacts": {"run_root": run_root},
     }
-    update_yaml(Path("configs/duke_v2_train.yaml"), {
+    train_updates: dict = {
         **common,
         "transfer": {
             "base_checkpoint": checkpoint,
             "expected_checkpoint_epoch": 48 if source_release.startswith("market1501-vit-bnneck:v1") else None,
         },
-    })
+    }
+    if target_epochs is not None:
+        if target_epochs < 1:
+            raise ValueError("target_epochs must be positive")
+        train_updates["train"] = {"epochs": target_epochs}
+    update_yaml(Path("configs/duke_v2_train.yaml"), train_updates)
     if dataset_root:
         for config_path in (Path("configs/duke_v2_train.yaml"), Path("configs/duke_v2_eval.yaml")):
             payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
@@ -87,6 +93,9 @@ def prepare(
         "run_root": run_root,
         "pipeline_root": pipeline_root,
         "base_checkpoint": checkpoint,
+        "target_epochs": int(
+            yaml.safe_load(Path("configs/duke_v2_train.yaml").read_text(encoding="utf-8"))["train"]["epochs"]
+        ),
     }
 
 
@@ -96,6 +105,7 @@ def main() -> None:
     parser.add_argument("--target-release", required=True)
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--run-root", required=True)
+    parser.add_argument("--target-epochs", type=int)
     parser.add_argument("--dataset-root")
     parser.add_argument("--dataset-pointer")
     parser.add_argument("--output", required=True)
@@ -105,6 +115,7 @@ def main() -> None:
         target_release=args.target_release,
         checkpoint=args.checkpoint,
         run_root=args.run_root,
+        target_epochs=args.target_epochs,
         dataset_root=args.dataset_root,
         dataset_pointer=args.dataset_pointer,
     )

@@ -8,6 +8,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
+
+from src.retraining_decision_gate import validate_target_epochs
+
 
 def canonical_sha256(payload: dict[str, Any]) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -32,7 +36,7 @@ def verify_approved_decision(
     source_release: str,
     target_release: str,
     dataset: str,
-    target_epochs: int,
+    epoch_policy: dict[str, Any],
 ) -> None:
     if canonical_sha256(decision) != decision_sha256:
         raise ValueError("Approved decision checksum does not match Control API dispatch.")
@@ -46,8 +50,7 @@ def verify_approved_decision(
         raise ValueError("Decision target release does not match this workflow.")
     if str(decision.get("target_dataset", "")).lower() != dataset.lower():
         raise ValueError("Decision target dataset does not match this workflow.")
-    if int(decision.get("target_epochs", 0)) != target_epochs:
-        raise ValueError("Decision epoch limit does not match the approved training contract.")
+    validate_target_epochs(decision.get("target_epochs", 0), epoch_policy)
     if not str(decision.get("approved_by") or "").strip():
         raise ValueError("Decision is missing the approver identity.")
     try:
@@ -74,7 +77,9 @@ def main() -> int:
     parser.add_argument("--source-release", required=True)
     parser.add_argument("--target-release", required=True)
     parser.add_argument("--dataset", required=True)
-    parser.add_argument("--target-epochs", type=int, required=True)
+    parser.add_argument(
+        "--policy", default="configs/retraining_decision.yaml"
+    )
     args = parser.parse_args()
     try:
         decision_path = Path(args.decision)
@@ -90,7 +95,9 @@ def main() -> int:
             source_release=args.source_release,
             target_release=args.target_release,
             dataset=args.dataset,
-            target_epochs=args.target_epochs,
+            epoch_policy=yaml.safe_load(
+                Path(args.policy).read_text(encoding="utf-8")
+            ),
         )
         print(
             json.dumps(

@@ -110,9 +110,10 @@ export function DataInbox() {
         </div>
         {policy && <dl className="mt-6 grid gap-3 sm:grid-cols-3">
           <div className="rounded-xl bg-[#09111b] p-4"><dt className="text-xs text-slate-500">Minimum valid images</dt><dd className="mt-1 text-2xl font-black">{policy.min_valid_images}</dd></div>
-          <div className="rounded-xl bg-[#09111b] p-4"><dt className="text-xs text-slate-500">Reserved evaluation images</dt><dd className="mt-1 text-2xl font-black">≈{policy.evaluation_holdout_images}</dd></div>
+          <div className="rounded-xl bg-[#09111b] p-4"><dt className="text-xs text-slate-500">Evaluation identities</dt><dd className="mt-1 text-2xl font-black">{Math.round(policy.evaluation_identity_ratio * 100)}%</dd><p className="mt-1 text-[10px] text-slate-500">{policy.min_evaluation_identities}–{policy.max_evaluation_identities} cross-camera IDs</p></div>
           <div className="rounded-xl bg-[#09111b] p-4"><dt className="text-xs text-slate-500">Minimum identities</dt><dd className="mt-1 text-2xl font-black">{policy.min_identities}</dd></div>
           <div className="rounded-xl bg-[#09111b] p-4"><dt className="text-xs text-slate-500">Minimum cameras</dt><dd className="mt-1 text-2xl font-black">{policy.min_cameras}</dd></div>
+          <div className="rounded-xl bg-[#09111b] p-4"><dt className="text-xs text-slate-500">Minimum train identities</dt><dd className="mt-1 text-2xl font-black">{policy.min_train_identities}</dd></div>
         </dl>}
         {error && <p role="alert" className="mt-5 rounded-lg border border-rose-400/30 bg-rose-400/10 px-3 py-2 text-sm text-rose-200">{error}</p>}
       </section>

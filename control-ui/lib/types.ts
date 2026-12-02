@@ -151,6 +151,8 @@ export type InboxBatch = {
       query_images?: number;
       gallery_images?: number;
       evaluation_identities?: number;
+      evaluation_identity_ratio?: number;
+      policy_version?: string;
       identity_overlap?: boolean;
     };
   };
@@ -161,7 +163,10 @@ export type InboxPolicy = {
   min_valid_images: number;
   min_identities: number;
   min_cameras: number;
-  evaluation_holdout_images: number;
+  evaluation_identity_ratio: number;
+  min_evaluation_identities: number;
+  max_evaluation_identities: number;
+  min_train_identities: number;
 };
 
 export type InboxSource = {

@@ -11,6 +11,7 @@ from src.control_api.config import ControlSettings
 from src.control_api.state import CycleStatus, StageStatus
 from src.control_api.store import CycleStore
 from src.control_api.releases import release_slug
+from src.retraining_decision_gate import validate_target_epochs
 
 
 class Dispatcher(Protocol):
@@ -72,6 +73,7 @@ class LifecycleController:
                         if dataset_path
                         else ""
                     ),
+                    **self._dataset_split_inputs(),
                 },
             )
         except Exception as exc:
@@ -90,7 +92,9 @@ class LifecycleController:
         self.store.record_event(cycle_id, "workflow.dispatched", "Pre-approval workflow dispatched", dispatch)
         return self.store.get_cycle(cycle_id), True
 
-    def approve_retraining(self, cycle_id: str, actor: str) -> dict[str, Any]:
+    def approve_retraining(
+        self, cycle_id: str, actor: str, target_epochs: int
+    ) -> dict[str, Any]:
         cycle = self.store.get_cycle(cycle_id)
         approval = self._stage(cycle, "retraining_approval")
         if cycle["status"] != CycleStatus.WAITING_APPROVAL.value or approval["status"] not in {
@@ -103,11 +107,15 @@ class LifecycleController:
             raise InvalidTransitionError(
                 "Pre-approval evidence is missing its workflow run ID or artifact name."
             )
-        evidence_files = self.dispatcher.download_artifact(
-            str(evidence["workflow_run_id"]), str(evidence["artifact_name"])
-        )
         policy = load_policy(
             Path(__file__).resolve().parents[2] / "configs/retraining_decision.yaml"
+        )
+        try:
+            validate_target_epochs(target_epochs, policy)
+        except (TypeError, ValueError) as exc:
+            raise InvalidTransitionError(str(exc)) from exc
+        evidence_files = self.dispatcher.download_artifact(
+            str(evidence["workflow_run_id"]), str(evidence["artifact_name"])
         )
         try:
             decision = create_approved_decision(
@@ -118,6 +126,7 @@ class LifecycleController:
                 source_release=cycle["source_release"],
                 target_release=cycle["target_release"],
                 dataset=cycle["dataset"],
+                target_epochs=target_epochs,
                 dataset_revision=str(cycle.get("dataset_revision") or ""),
                 evidence_run_id=str(evidence["workflow_run_id"]),
                 evidence_artifact=str(evidence["artifact_name"]),
@@ -149,6 +158,7 @@ class LifecycleController:
                 "evidence": evidence,
                 "decision_status": decision["status"],
                 "decision_sha256": decision_sha256,
+                "target_epochs": decision["target_epochs"],
             },
         )
         self.store.update_stage(
@@ -167,6 +177,7 @@ class LifecycleController:
                 "status": decision["status"],
                 "approved_by": decision["approved_by"],
                 "approved_at": decision["approved_at"],
+                "target_epochs": decision["target_epochs"],
                 "decision_sha256": decision_sha256,
                 "evidence": decision["evidence"],
             },
@@ -395,6 +406,21 @@ class LifecycleController:
             ),
             "resume_training_run_id": resume_training_run_id,
             "repair_retry": "true" if repair_retry else "false",
+            **self._dataset_split_inputs(),
+        }
+
+    def _dataset_split_inputs(self) -> dict[str, str]:
+        return {
+            "evaluation_identity_ratio": str(
+                self.settings.inbox_evaluation_identity_ratio
+            ),
+            "min_evaluation_identities": str(
+                self.settings.inbox_min_evaluation_identities
+            ),
+            "max_evaluation_identities": str(
+                self.settings.inbox_max_evaluation_identities
+            ),
+            "min_train_identities": str(self.settings.inbox_min_train_identities),
         }
 
     @staticmethod

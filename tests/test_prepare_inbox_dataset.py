@@ -9,7 +9,10 @@ from pathlib import Path
 import yaml
 
 from src.prepare_inbox_dataset import (
-    DEFAULT_EVALUATION_HOLDOUT_IMAGES,
+    DEFAULT_EVALUATION_IDENTITY_RATIO,
+    DEFAULT_MAX_EVALUATION_IDENTITIES,
+    DEFAULT_MIN_EVALUATION_IDENTITIES,
+    DEFAULT_MIN_TRAIN_IDENTITIES,
     build_view,
     load_samples,
     split_identity_disjoint,
@@ -18,8 +21,11 @@ from src.prepare_inbox_dataset import (
 
 
 class PrepareInboxDatasetTest(unittest.TestCase):
-    def test_default_evaluation_holdout_is_400_images(self) -> None:
-        self.assertEqual(DEFAULT_EVALUATION_HOLDOUT_IMAGES, 400)
+    def test_default_split_policy_uses_thirty_percent_of_identities(self) -> None:
+        self.assertEqual(DEFAULT_EVALUATION_IDENTITY_RATIO, 0.30)
+        self.assertEqual(DEFAULT_MIN_EVALUATION_IDENTITIES, 30)
+        self.assertEqual(DEFAULT_MAX_EVALUATION_IDENTITIES, 100)
+        self.assertEqual(DEFAULT_MIN_TRAIN_IDENTITIES, 50)
 
     def test_manifest_images_become_canonical_train_view_with_fixed_test(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -62,7 +68,13 @@ class PrepareInboxDatasetTest(unittest.TestCase):
             pointer = root / "inbox.dvc"
 
             revision = validate_samples(
-                source, load_samples(source), holdout_target=2, split_seed=7
+                source,
+                load_samples(source),
+                evaluation_identity_ratio=0.5,
+                min_evaluation_identities=1,
+                max_evaluation_identities=1,
+                min_train_identities=1,
+                split_seed=7,
             )[1]
             result = build_view(
                 argparse.Namespace(
@@ -73,7 +85,10 @@ class PrepareInboxDatasetTest(unittest.TestCase):
                     output_config=str(config),
                     output_pointer=str(pointer),
                     revision=revision,
-                    evaluation_holdout_images=2,
+                    evaluation_identity_ratio=0.5,
+                    min_evaluation_identities=1,
+                    max_evaluation_identities=1,
+                    min_train_identities=1,
                     split_seed=7,
                 )
             )
@@ -98,15 +113,53 @@ class PrepareInboxDatasetTest(unittest.TestCase):
             for pid in range(10)
             for camera in (1, 11)
         ]
-        result = split_identity_disjoint(samples, holdout_target=8, seed=3)
+        result = split_identity_disjoint(
+            samples,
+            evaluation_identity_ratio=0.3,
+            min_evaluation_identities=3,
+            max_evaluation_identities=3,
+            min_train_identities=5,
+            seed=3,
+        )
         train_ids = {item[1] for item in result["train"]}
         evaluation_ids = {item[1] for item in [*result["query"], *result["gallery"]]}
         self.assertFalse(train_ids & evaluation_ids)
-        self.assertEqual(len(result["query"]) + len(result["gallery"]), 8)
+        self.assertEqual(len(result["query"]), 3)
+        self.assertEqual(len(result["gallery"]), 3)
         for query in result["query"]:
             self.assertTrue(
                 any(item[1] == query[1] and item[2] != query[2] for item in result["gallery"])
             )
+
+    def test_split_uses_thirty_percent_and_keeps_all_evaluation_images_out_of_train(self) -> None:
+        samples = [
+            (Path(f"/{pid}-{camera}-{index}.jpg"), pid, camera)
+            for pid in range(100)
+            for camera in (1, 2)
+            for index in range(2)
+        ]
+
+        result = split_identity_disjoint(samples, seed=11)
+
+        train_ids = {sample[1] for sample in result["train"]}
+        query_ids = {sample[1] for sample in result["query"]}
+        gallery_ids = {sample[1] for sample in result["gallery"]}
+        self.assertEqual(len(query_ids), 30)
+        self.assertEqual(len(train_ids), 70)
+        self.assertEqual(query_ids, gallery_ids)
+        self.assertFalse(train_ids & query_ids)
+        self.assertEqual(len(result["query"]), 30)
+        self.assertEqual(len(result["gallery"]), 90)
+
+    def test_split_rejects_batch_without_enough_cross_camera_identities(self) -> None:
+        samples = [
+            (Path(f"/{pid}-{camera}.jpg"), pid, camera)
+            for pid in range(100)
+            for camera in ((1, 2) if pid < 20 else (1,))
+        ]
+
+        with self.assertRaisesRegex(ValueError, "need 30, found 20"):
+            split_identity_disjoint(samples)
 
 
 if __name__ == "__main__":

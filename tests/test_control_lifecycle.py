@@ -113,7 +113,7 @@ class LifecycleControllerTest(unittest.TestCase):
             actor="tester",
         )
         with self.assertRaises(InvalidTransitionError):
-            self.lifecycle.approve_retraining(cycle["id"], "reviewer")
+            self.lifecycle.approve_retraining(cycle["id"], "reviewer", 20)
 
         self.store.update_cycle(cycle["id"], status=CycleStatus.WAITING_APPROVAL)
         self.store.update_stage(
@@ -132,7 +132,7 @@ class LifecycleControllerTest(unittest.TestCase):
             },
         )
         self.dispatcher.artifact = approval_artifact(cycle["id"])
-        approved = self.lifecycle.approve_retraining(cycle["id"], "reviewer")
+        approved = self.lifecycle.approve_retraining(cycle["id"], "reviewer", 20)
 
         self.assertEqual(approved["status"], CycleStatus.RUNNING.value)
         train = next(stage for stage in approved["stages"] if stage["name"] == "train_v2")
@@ -148,6 +148,7 @@ class LifecycleControllerTest(unittest.TestCase):
         self.assertEqual(len(dispatched["decision_sha256"]), 64)
         stored = self.store.get_retraining_decision(cycle["id"])
         self.assertEqual(stored["decision"]["status"], "RETRAIN_APPROVED")
+        self.assertEqual(stored["decision"]["target_epochs"], 20)
         self.assertEqual(stored["decision"]["target_dataset_version"], "dukemtmc-reid")
 
     def test_approval_rejects_cycle_without_uploaded_evidence(self) -> None:
@@ -158,8 +159,30 @@ class LifecycleControllerTest(unittest.TestCase):
         self.store.update_cycle(cycle["id"], status=CycleStatus.WAITING_APPROVAL)
         self.store.update_stage(cycle["id"], "retraining_approval", StageStatus.WAITING_APPROVAL)
         with self.assertRaisesRegex(InvalidTransitionError, "evidence"):
-            self.lifecycle.approve_retraining(cycle["id"], "reviewer")
+            self.lifecycle.approve_retraining(cycle["id"], "reviewer", 20)
         self.assertEqual(len(self.dispatcher.calls), 1)
+
+    def test_approval_rejects_epoch_outside_policy_before_artifact_download(self) -> None:
+        cycle, _ = self.lifecycle.start(
+            dataset="dukemtmc-reid", source_release="v1", target_release="v2",
+            idempotency_key="lifecycle-invalid-epochs", actor="tester",
+        )
+        self.store.update_cycle(cycle["id"], status=CycleStatus.WAITING_APPROVAL)
+        self.store.update_stage(
+            cycle["id"], "retraining_approval", StageStatus.WAITING_APPROVAL
+        )
+        self.store.record_event(
+            cycle["id"], "stage.metrics", "Evidence uploaded",
+            {"stage": "evaluate_v1", "metrics": {
+                "workflow_run_id": "12345",
+                "artifact_name": f"mlops-evidence-{cycle['id']}",
+            }},
+        )
+        self.dispatcher.artifact = approval_artifact(cycle["id"])
+        with self.assertRaisesRegex(InvalidTransitionError, "between 10 and 50"):
+            self.lifecycle.approve_retraining(cycle["id"], "reviewer", 9)
+        with self.assertRaises(KeyError):
+            self.store.get_retraining_decision(cycle["id"])
 
     def test_failed_evaluation_resumes_from_finished_mlflow_run_without_retraining(self) -> None:
         cycle, _ = self.lifecycle.start(
@@ -186,7 +209,7 @@ class LifecycleControllerTest(unittest.TestCase):
             },
         )
         self.dispatcher.artifact = approval_artifact(cycle["id"])
-        self.lifecycle.approve_retraining(cycle["id"], "reviewer")
+        self.lifecycle.approve_retraining(cycle["id"], "reviewer", 20)
         self.store.update_stage(cycle["id"], "train_v2", StageStatus.PASS)
         self.store.record_event(
             cycle["id"],
@@ -292,7 +315,7 @@ class LifecycleControllerTest(unittest.TestCase):
             },
         )
         self.dispatcher.artifact = approval_artifact(cycle["id"])
-        self.lifecycle.approve_retraining(cycle["id"], "reviewer")
+        self.lifecycle.approve_retraining(cycle["id"], "reviewer", 20)
         self.store.update_stage(
             cycle["id"],
             "train_v2",

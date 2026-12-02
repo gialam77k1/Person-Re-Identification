@@ -39,6 +39,22 @@ on:
         description: Absolute batch path on the self-hosted runner
         required: false
         default: ""
+      evaluation_identity_ratio:
+        description: Fraction of valid identities reserved for evaluation
+        required: false
+        default: "0.30"
+      min_evaluation_identities:
+        description: Minimum cross-camera evaluation identities
+        required: false
+        default: "30"
+      max_evaluation_identities:
+        description: Maximum evaluation identities
+        required: false
+        default: "100"
+      min_train_identities:
+        description: Minimum identities retained for training
+        required: false
+        default: "50"
 
 permissions:
   contents: read
@@ -59,6 +75,10 @@ jobs:
       INBOX_DATASET_PATH: ${{ inputs.dataset_path }}
       INBOX_DATASET_HOST_PATH: ${{ inputs.dataset_host_path }}
       INBOX_DATASET_NAME: ${{ inputs.dataset }}
+      INBOX_EVALUATION_IDENTITY_RATIO: ${{ inputs.evaluation_identity_ratio }}
+      INBOX_MIN_EVALUATION_IDENTITIES: ${{ inputs.min_evaluation_identities }}
+      INBOX_MAX_EVALUATION_IDENTITIES: ${{ inputs.max_evaluation_identities }}
+      INBOX_MIN_TRAIN_IDENTITIES: ${{ inputs.min_train_identities }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v5

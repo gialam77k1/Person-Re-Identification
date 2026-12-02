@@ -44,6 +44,10 @@ class ControlApiTest(unittest.IsolatedAsyncioTestCase):
             inbox_min_valid_images=1,
             inbox_min_identities=1,
             inbox_min_cameras=1,
+            inbox_evaluation_identity_ratio=0.5,
+            inbox_min_evaluation_identities=1,
+            inbox_max_evaluation_identities=1,
+            inbox_min_train_identities=1,
             registry_model_name="",
         )
         query_dir = settings.dataset_root / "dukemtmc-reid" / "query"
@@ -52,7 +56,9 @@ class ControlApiTest(unittest.IsolatedAsyncioTestCase):
         (query_dir / "0001_c3_sample.jpg").write_bytes(b"fake-jpeg")
         train_dir = settings.dataset_root / "dukemtmc-reid" / "bounding_box_train"
         train_dir.mkdir(parents=True)
-        (train_dir / "0001_c2_train.jpg").write_bytes(b"\xff\xd8\xfftrain")
+        (train_dir / "0003_c2_train.jpg").write_bytes(b"\xff\xd8\xfftrain")
+        (train_dir / "0003_c1_train.jpg").write_bytes(b"\xff\xd8\xfftrain-c1")
+        (train_dir / "0002_c1_train.jpg").write_bytes(b"\xff\xd8\xfftrain-id2")
         self.store = CycleStore(settings.database_path)
         lifecycle = LifecycleController(settings, self.store, FakeDispatcher())
         self.app = create_app(settings, self.store, FakeOverview(), lifecycle)
@@ -111,6 +117,26 @@ class ControlApiTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(invalid.status_code, 422)
         self.assertEqual((await self.request("GET", "/control/cycles/missing")).status_code, 404)
+
+    async def test_retraining_policy_and_strict_epoch_request(self) -> None:
+        policy = await self.request("GET", "/control/retraining-policy")
+        self.assertEqual(policy.status_code, 200)
+        self.assertEqual(
+            policy.json()["target_epochs"],
+            {"minimum": 10, "default": 20, "maximum": 50},
+        )
+        missing = await self.request(
+            "POST",
+            "/control/cycles/missing/approve-retraining",
+            json={"actor": "reviewer"},
+        )
+        fractional = await self.request(
+            "POST",
+            "/control/cycles/missing/approve-retraining",
+            json={"actor": "reviewer", "target_epochs": 20.5},
+        )
+        self.assertEqual(missing.status_code, 422)
+        self.assertEqual(fractional.status_code, 422)
 
     async def test_runner_callback_requires_token_and_updates_live_progress(self) -> None:
         created = await self.request(
