@@ -145,12 +145,25 @@ def build_forgetting_gate(
         },
         "identical non-empty SHA256",
     )
+    # Git HEAD is audit metadata, not evaluator identity: DVC may legitimately
+    # restore one cached report after an unrelated repair commit. Bind the two
+    # reports to the immutable evaluator implementation instead.
     check(
-        "same_git_commit",
-        bool(duke_v2.get("git_commit"))
-        and duke_v2.get("git_commit") == market1501_v2.get("git_commit"),
-        {"duke": duke_v2.get("git_commit"), "market1501": market1501_v2.get("git_commit")},
-        "identical non-empty commit",
+        "evaluation_git_commits_present",
+        bool(duke_v2.get("git_commit")) and bool(market1501_v2.get("git_commit")),
+        {"target": duke_v2.get("git_commit"), "market1501": market1501_v2.get("git_commit")},
+        "both non-empty",
+    )
+    check(
+        "same_evaluation_code",
+        bool(duke_v2.get("evaluation_code_sha256"))
+        and duke_v2.get("evaluation_code_sha256")
+        == market1501_v2.get("evaluation_code_sha256"),
+        {
+            "target": duke_v2.get("evaluation_code_sha256"),
+            "market1501": market1501_v2.get("evaluation_code_sha256"),
+        },
+        "identical non-empty SHA256",
     )
     check(
         "dataset_dvc_revisions",

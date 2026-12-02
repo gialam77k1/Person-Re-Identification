@@ -29,6 +29,13 @@ from src.reid.evaluation import (
 
 
 TASK_HEAD_PREFIXES = ("classifier.", "auxiliary_classifiers.")
+EVALUATION_CODE_PATHS = (
+    Path("src/evaluate.py"),
+    Path("src/reid/evaluation.py"),
+    Path("src/reid/cross_domain.py"),
+    Path("src/data"),
+    Path("src/models"),
+)
 
 
 def sha256_file(path: Path) -> str:
@@ -36,6 +43,27 @@ def sha256_file(path: Path) -> str:
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
+    return digest.hexdigest()
+
+
+def evaluation_code_sha256(root: Path = ROOT) -> str:
+    """Fingerprint evaluator semantics without coupling reports to HEAD."""
+    digest = hashlib.sha256()
+    files: list[Path] = []
+    for relative in EVALUATION_CODE_PATHS:
+        path = root / relative
+        if path.is_dir():
+            files.extend(sorted(item for item in path.rglob("*.py") if item.is_file()))
+        elif path.is_file():
+            files.append(path)
+        else:
+            raise FileNotFoundError(f"Missing evaluation code dependency: {path}")
+    for path in sorted(set(files), key=lambda item: item.relative_to(root).as_posix()):
+        relative = path.relative_to(root).as_posix()
+        digest.update(relative.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
     return digest.hexdigest()
 
 
@@ -197,6 +225,7 @@ def run_evaluation_command(config: dict, checkpoint_path: str) -> None:
         "loaded_epoch": checkpoint.get("epoch"),
         "checkpoint_load": checkpoint_load,
         "git_commit": get_git_commit(),
+        "evaluation_code_sha256": evaluation_code_sha256(),
         "dataset_dvc_revision": get_dvc_revision(
             config["evaluation"]["dataset_pointer"]
         ),
