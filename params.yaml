@@ -40,6 +40,8 @@ v2_pipeline:
   release_id: market1501-duke-vit-bnneck:v2
   conda_env: reid
   source_root: artifacts/duke/market1501-duke-vit-bnneck-v2
+  target_dataset: dukemtmc-reid
+  target_dataset_version: dukemtmc-reid
   duke_root: datasets/dukemtmc-reid
   duke_pointer: datasets/dukemtmc-reid.dvc
   market1501_root: datasets/Market-1501-v15.09.15

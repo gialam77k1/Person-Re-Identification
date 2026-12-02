@@ -11,7 +11,7 @@ class CatastrophicForgettingGateTest(unittest.TestCase):
     def policy(self) -> dict:
         return {
             "release_id": "model:v2",
-            "duke_improvement": {
+            "target_improvement": {
                 "rank1_min_absolute_gain": 0.05,
                 "map_min_absolute_gain": 0.03,
             },
@@ -72,6 +72,32 @@ class CatastrophicForgettingGateTest(unittest.TestCase):
         report = self.build(msmt_map=math.nan)
         self.assertFalse(report["passed"])
         self.assertIn("finite_duke_v2", report["failed_checks"])
+
+    def test_accepts_arbitrary_matching_target_dataset(self) -> None:
+        report = build_forgetting_gate(
+            duke_v1={"dataset": "msmt17-demo", "rank1": 0.10, "rank5": 0.20, "mAP": 0.10, "mINP": 0.05},
+            duke_v2=self.candidate(
+                "msmt17-demo",
+                {"rank1": 0.25, "rank5": 0.40, "mAP": 0.25, "mINP": 0.15},
+            ),
+            market1501_v1_manifest={"quality_metrics": {"reranked": {"rank1": 0.92, "rank5": 0.96, "mAP": 0.88, "mINP": 0.74}}},
+            market1501_v2=self.candidate("market1501", {"rank1": 0.89, "rank5": 0.94, "mAP": 0.83, "mINP": 0.67}),
+            policy=self.policy(), policy_sha256="c" * 64, mlflow_run_id="run-1",
+        )
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["reports"]["target"]["dataset"], "msmt17-demo")
+
+    def test_rejects_mismatched_target_dataset_labels(self) -> None:
+        baseline = {"dataset": "msmt17-demo", "rank1": 0.10, "rank5": 0.20, "mAP": 0.10, "mINP": 0.05}
+        candidate = self.candidate("dukemtmc-reid", {"rank1": 0.25, "rank5": 0.40, "mAP": 0.25, "mINP": 0.15})
+        report = build_forgetting_gate(
+            duke_v1=baseline, duke_v2=candidate,
+            market1501_v1_manifest={"quality_metrics": {"reranked": {"rank1": 0.92, "rank5": 0.96, "mAP": 0.88, "mINP": 0.74}}},
+            market1501_v2=self.candidate("market1501", {"rank1": 0.89, "rank5": 0.94, "mAP": 0.83, "mINP": 0.67}),
+            policy=self.policy(), policy_sha256="c" * 64, mlflow_run_id="run-1",
+        )
+        self.assertFalse(report["passed"])
+        self.assertIn("dataset_target", report["failed_checks"])
 
     def test_mlflow_bundle_must_share_release_and_finished_run(self) -> None:
         run_id, release = validate_bundle(

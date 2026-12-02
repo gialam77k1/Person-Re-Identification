@@ -97,6 +97,8 @@ class RetrainV2WorkflowTest(unittest.TestCase):
         self.assertIn("src.prepare_candidate_evaluation", self.text)
         self.assertIn("DUKE_EVAL_CONFIG=configs/runtime/", self.text)
         self.assertIn("MARKET1501_EVAL_CONFIG=configs/runtime/", self.text)
+        self.assertIn("--dataset-name '${{ inputs.dataset }}'", self.text)
+        self.assertIn("--dataset-version '${{ inputs.dataset_revision }}'", self.text)
 
     def test_v3_uses_registry_champion_and_dynamic_release_paths(self) -> None:
         self.assertIn("src.materialize_registry_checkpoint", self.text)

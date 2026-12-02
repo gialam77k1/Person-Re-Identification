@@ -64,7 +64,7 @@ def build_forgetting_gate(
     check("release_market1501", market1501_v2.get("release_id") == release_id, market1501_v2.get("release_id"), release_id)
     expected_target_dataset = duke_v1.get("dataset") or duke_v2.get("dataset")
     check(
-        "dataset_duke",
+        "dataset_target",
         str(duke_v2.get("dataset", "")).lower()
         == str(expected_target_dataset or "").lower(),
         duke_v2.get("dataset"),
@@ -115,7 +115,7 @@ def build_forgetting_gate(
             actual = int(report.get(key, 0))
             check(f"{dataset}_{key}", actual >= threshold, actual, {"minimum": threshold})
 
-    improvement = policy["duke_improvement"]
+    improvement = policy.get("target_improvement") or policy["duke_improvement"]
     for metric, threshold_key in (
         ("rank1", "rank1_min_absolute_gain"),
         ("mAP", "map_min_absolute_gain"),
@@ -129,7 +129,7 @@ def build_forgetting_gate(
         )
         threshold = float(improvement[threshold_key])
         check(
-            f"duke_{metric}_improvement",
+            f"target_{metric}_improvement",
             delta is not None and math.isfinite(delta) and delta >= threshold,
             {"baseline": baseline, "candidate": candidate, "absolute_gain": delta},
             {"minimum_absolute_gain": threshold},
@@ -168,7 +168,10 @@ def build_forgetting_gate(
         "mlflow_run_id": mlflow_run_id,
         "candidate_checkpoint_sha256": duke_v2.get("checkpoint_sha256"),
         "reports": {
-            "duke": {key: duke_v2.get(key) for key in METRICS},
+            "target": {
+                "dataset": duke_v2.get("dataset"),
+                **{key: duke_v2.get(key) for key in METRICS},
+            },
             "market1501": {key: market1501_v2.get(key) for key in METRICS},
         },
         "checks": checks,

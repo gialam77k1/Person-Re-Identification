@@ -260,6 +260,8 @@ jobs:
             --target-epochs "$TARGET_EPOCHS" \
             --dataset-root "$INBOX_DATASET_ROOT" \
             --dataset-pointer "$INBOX_DATASET_POINTER" \
+            --dataset-name '${{ inputs.dataset }}' \
+            --dataset-version '${{ inputs.dataset_revision }}' \
             --output "${RUNNER_TEMP}/release-lineage-${{ inputs.cycle_id }}.json"
 
       - name: Build immutable Data Inbox training view

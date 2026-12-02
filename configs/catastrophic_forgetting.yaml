@@ -3,7 +3,7 @@ release_id: market1501-duke-vit-bnneck:v2
 
 # These thresholds are release policy. Change them only in a reviewed commit
 # before running the v2 evaluation; never tune them after seeing candidate results.
-duke_improvement:
+target_improvement:
   rank1_min_absolute_gain: 0.05
   map_min_absolute_gain: 0.03
 
