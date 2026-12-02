@@ -5,13 +5,14 @@ PIPELINE_ROOT="${V2_PIPELINE_ROOT:-artifacts/pipeline/market1501-duke-vit-bnneck
 CHECKPOINT_ROOT="${PIPELINE_ROOT}/checkpoint"
 DUKE_REPORT="${PIPELINE_ROOT}/evaluate_duke/metrics/evaluation_duke.json"
 MARKET1501_REPORT="${PIPELINE_ROOT}/evaluate_market1501/metrics/evaluation_market1501.json"
+MARKET1501_BASELINE="${PIPELINE_ROOT}/evaluate_market1501_source/metrics/evaluation_market1501.json"
 FORGETTING_REPORT="${PIPELINE_ROOT}/release/catastrophic_forgetting_report.json"
 REFERENCE_ROOT="${PIPELINE_ROOT}/reference/embeddings"
 
 python -m src.catastrophic_forgetting_gate \
   --duke-v1 artifacts/cross-domain/market1501-v1-on-duke/metrics/v1_on_duke.json \
   --duke-v2 "${DUKE_REPORT}" \
-  --market1501-v1-manifest model_releases/market1501-vit-bnneck/v1/model_manifest.json \
+  --market1501-baseline "${MARKET1501_BASELINE}" \
   --market1501-v2 "${MARKET1501_REPORT}" \
   --policy configs/catastrophic_forgetting.yaml \
   --mlflow-run "${CHECKPOINT_ROOT}/mlflow_run.json" \

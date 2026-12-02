@@ -32,6 +32,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--duke", required=True)
     parser.add_argument("--market1501", required=True)
+    parser.add_argument("--market1501-baseline", required=True)
     parser.add_argument("--gate", required=True)
     parser.add_argument("--policy", required=True)
     parser.add_argument("--mlflow-run", required=True)
@@ -40,6 +41,7 @@ def main() -> None:
     paths = {
         "duke": Path(args.duke),
         "market1501": Path(args.market1501),
+        "market1501_baseline": Path(args.market1501_baseline),
         "gate": Path(args.gate),
         "policy": Path(args.policy),
     }
@@ -55,7 +57,12 @@ def main() -> None:
     mlflow.set_tracking_uri(run["tracking_uri"])
     client = MlflowClient()
     client.get_run(run_id)
-    for dataset, report in (("duke", duke), ("market1501", market1501)):
+    market1501_baseline = read_json(paths["market1501_baseline"])
+    for dataset, report in (
+        ("duke", duke),
+        ("market1501", market1501),
+        ("market1501_baseline", market1501_baseline),
+    ):
         for metric in METRICS:
             client.log_metric(run_id, f"evaluation.{dataset}.{metric}", float(report[metric]))
             base_value = report.get(f"{metric}_base")

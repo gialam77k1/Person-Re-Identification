@@ -170,9 +170,11 @@ jobs:
             echo "CHECKPOINT_DVC_PATH="
             echo "DUKE_V2_REPORT=${run_root}/evaluations/duke/metrics/evaluation_duke.json"
             echo "MARKET1501_V2_REPORT=${run_root}/evaluations/market1501/metrics/evaluation_market1501.json"
+            echo "MARKET1501_SOURCE_REPORT=${run_root}/evaluations/market1501_source/metrics/evaluation_market1501.json"
             echo "FORGETTING_REPORT=${run_root}/release/catastrophic_forgetting_report.json"
             echo "DUKE_EVAL_CONFIG=configs/runtime/${{ inputs.cycle_id }}/duke-eval.yaml"
             echo "MARKET1501_EVAL_CONFIG=configs/runtime/${{ inputs.cycle_id }}/market1501-eval.yaml"
+            echo "MARKET1501_SOURCE_EVAL_CONFIG=configs/runtime/${{ inputs.cycle_id }}/market1501-source-eval.yaml"
           } >> "$GITHUB_ENV"
 
       - name: Reset stale candidate workspace for fresh training
@@ -198,6 +200,12 @@ jobs:
             --source-release '${{ inputs.source_release }}' \
             --target-release '${{ inputs.target_release }}' \
             --run-root "$V2_ROOT/evaluations/market1501"
+          python -m src.prepare_candidate_evaluation \
+            --template configs/market1501_v2_eval.yaml \
+            --output "$MARKET1501_SOURCE_EVAL_CONFIG" \
+            --source-release '${{ inputs.source_release }}' \
+            --target-release '${{ inputs.source_release }}' \
+            --run-root "$V2_ROOT/evaluations/market1501_source"
 
       - name: Download exact pre-approval evidence
         uses: actions/download-artifact@v5
@@ -376,17 +384,27 @@ jobs:
             --progress 1 --detail "Training artifacts match the immutable approved epoch contract" \
             --metrics-file "${completion_report}"
 
-      - name: Evaluate candidate on DukeMTMC-reID and Market-1501
+      - name: Evaluate source champion and candidate on immutable retention protocols
         id: evaluate
         run: |
-          python scripts/control_callback.py "${{ inputs.cycle_id }}" evaluate_v2 RUNNING --detail "Evaluating the same $RELEASE_ID checkpoint on DukeMTMC-reID and Market-1501"
+          python scripts/control_callback.py "${{ inputs.cycle_id }}" evaluate_v2 RUNNING --detail "Evaluating source champion and candidate on the same deterministic Market-1501 retention subset"
           set +e
-          ./scripts/evaluate_v2_dual_domain.sh 2>&1 | tee "${RUNNER_TEMP}/evaluate-v2-${{ inputs.cycle_id }}.log"
+          MARKET1501_EVAL_CONFIG="$MARKET1501_SOURCE_EVAL_CONFIG" \
+          CHECKPOINT="$BASE_CHECKPOINT" \
+          MARKET1501_V2_REPORT="$MARKET1501_SOURCE_REPORT" \
+          RELEASE_ID='${{ inputs.source_release }}' \
+            ./scripts/evaluate_market1501_v2.sh 2>&1 | tee "${RUNNER_TEMP}/evaluate-market-source-${{ inputs.cycle_id }}.log"
           status=${PIPESTATUS[0]}
+          failed_log="${RUNNER_TEMP}/evaluate-market-source-${{ inputs.cycle_id }}.log"
+          if [[ "$status" -eq 0 ]]; then
+            ./scripts/evaluate_v2_dual_domain.sh 2>&1 | tee "${RUNNER_TEMP}/evaluate-v2-${{ inputs.cycle_id }}.log"
+            status=${PIPESTATUS[0]}
+            failed_log="${RUNNER_TEMP}/evaluate-v2-${{ inputs.cycle_id }}.log"
+          fi
           set -e
           if [[ "$status" -ne 0 ]]; then
             python -m src.pipeline_failure \
-              --log "${RUNNER_TEMP}/evaluate-v2-${{ inputs.cycle_id }}.log" \
+              --log "$failed_log" \
               --output "${RUNNER_TEMP}/evaluate-v2-${{ inputs.cycle_id }}.error"
             exit "$status"
           fi
@@ -409,7 +427,7 @@ jobs:
           conda run --no-capture-output -n reid python -m src.catastrophic_forgetting_gate \
             --duke-v1 "${{ inputs.evaluation_report }}" \
             --duke-v2 "${DUKE_V2_REPORT}" \
-            --market1501-v1-manifest model_releases/market1501-vit-bnneck/v1/model_manifest.json \
+            --market1501-baseline "${MARKET1501_SOURCE_REPORT}" \
             --market1501-v2 "${MARKET1501_V2_REPORT}" \
             --policy configs/catastrophic_forgetting.yaml \
             --mlflow-run "${V2_ROOT}/logs/mlflow_run.json" \
@@ -419,6 +437,7 @@ jobs:
           conda run --no-capture-output -n reid python -m src.log_v2_evaluations_mlflow \
             --duke "${DUKE_V2_REPORT}" \
             --market1501 "${MARKET1501_V2_REPORT}" \
+            --market1501-baseline "${MARKET1501_SOURCE_REPORT}" \
             --gate "${FORGETTING_REPORT}" \
             --policy configs/catastrophic_forgetting.yaml \
             --mlflow-run "${V2_ROOT}/logs/mlflow_run.json" \
@@ -467,6 +486,9 @@ jobs:
           mkdir -p artifacts/cross-domain/market1501-v1-on-duke/metrics
           cp "${{ inputs.evaluation_report }}" \
             artifacts/cross-domain/market1501-v1-on-duke/metrics/v1_on_duke.json
+          mkdir -p "${V2_PIPELINE_ROOT}/evaluate_market1501_source/metrics"
+          cp "${MARKET1501_SOURCE_REPORT}" \
+            "${V2_PIPELINE_ROOT}/evaluate_market1501_source/metrics/evaluation_market1501.json"
           python scripts/control_callback.py "${{ inputs.cycle_id }}" export_onnx RUNNING \
             --detail "Exporting ONNX external weights, checking parity and extracting reference embeddings"
           python scripts/control_callback.py "${{ inputs.cycle_id }}" validate_release RUNNING \
