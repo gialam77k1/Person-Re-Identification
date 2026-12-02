@@ -104,7 +104,8 @@ def build_release(
     check("git_commit", bool(checkpoint.get("git_commit")) and bool(checkpoint.get("training_git_commit")), {"release": checkpoint.get("git_commit"), "training": checkpoint.get("training_git_commit")}, "both non-empty")
     check("training_config_hash", len(str(checkpoint.get("training_config_sha256", ""))) == 64, checkpoint.get("training_config_sha256"), "SHA256")
     revisions = checkpoint.get("dataset_revisions", {})
-    check("dataset_revisions", bool(revisions.get("duke")) and bool(revisions.get("market1501")), revisions, "both non-empty")
+    target_revision = revisions.get("target") or revisions.get("duke")
+    check("dataset_revisions", bool(target_revision) and bool(revisions.get("market1501")), revisions, "target and market1501 must be non-empty")
     check("evaluation_release", duke.get("release_id") == market1501.get("release_id") == release_id, {"duke": duke.get("release_id"), "market1501": market1501.get("release_id")}, release_id)
     check("evaluation_metrics_finite", finite_metrics(duke) and finite_metrics(market1501), {"duke": {key: duke.get(key) for key in METRICS}, "market1501": {key: market1501.get(key) for key in METRICS}}, "all finite")
     threshold_keys = {"rank1": "rank1_min", "rank5": "rank5_min", "mAP": "map_min", "mINP": "minp_min"}
@@ -192,13 +193,14 @@ def build_release(
 
     passed = all(item["passed"] for item in checks)
     now = datetime.now(timezone.utc).isoformat()
+    target_dataset = str(duke.get("dataset") or "")
     manifest = {
         "schema_version": 2,
         "release": {"name": release_id.partition(":")[0], "version": release_id.partition(":")[2], "release_id": release_id, "status": "validated" if passed else "rejected", "created_at": now},
         "source": {"git_commit": checkpoint.get("git_commit"), "training_git_commit": checkpoint.get("training_git_commit"), "dataset_revisions": revisions, "mlflow_run_id": checkpoint.get("mlflow_run_id"), "config_sha256": checkpoint.get("training_config_sha256"), "checkpoint_epoch": checkpoint.get("best_epoch")},
-        "model": {"task": "person-re-identification", "architecture": "vit_b_16", "embedding_dim": expected_dim, "training_dataset": "duke"},
+        "model": {"task": "person-re-identification", "architecture": "vit_b_16", "embedding_dim": expected_dim, "training_dataset": target_dataset},
         "quality_metrics": {
-            "duke": {key: duke.get(key) for key in ("rank1", "rank5", "rank10", "rank20", "mAP", "mINP")},
+            "target": {"dataset": target_dataset, **{key: duke.get(key) for key in ("rank1", "rank5", "rank10", "rank20", "mAP", "mINP")}},
             "market1501": {key: market1501.get(key) for key in ("rank1", "rank5", "rank10", "rank20", "mAP", "mINP")},
         },
         "contract": {"input_name": contract.get("input_name"), "input_shape": expected_input_shape, "output_name": contract.get("output_name"), "output_shape": ["batch_size", expected_dim], "embedding_dim": expected_dim, "preprocessing_path": repository_path(preprocessing_output_path), "reference_embeddings_l2_normalized": True},

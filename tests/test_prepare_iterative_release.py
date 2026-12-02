@@ -39,6 +39,8 @@ class PrepareIterativeReleaseTest(unittest.TestCase):
                     target_epochs=30,
                     dataset_root="/tmp/inbox-v8",
                     dataset_pointer="/tmp/inbox-v8.dvc",
+                    dataset_name="msmt17-demo",
+                    dataset_version="revision-v8",
                 )
             finally:
                 os.chdir(previous)
@@ -58,11 +60,17 @@ class PrepareIterativeReleaseTest(unittest.TestCase):
                 self.assertEqual(evaluation["release"]["base_release_id"], "market1501-duke-vit-bnneck:v7")
                 self.assertEqual(evaluation["release"]["id"], "market1501-duke-vit-bnneck:v8")
             self.assertEqual(duke_eval["data"]["location"]["root"], "/tmp/inbox-v8")
+            self.assertEqual(duke_eval["data"]["dataset"]["name"], "msmt17-demo")
+            self.assertEqual(duke_eval["data"]["dataset"]["version"], "revision-v8")
+            self.assertEqual(train["data"]["dataset"]["name"], "msmt17-demo")
+            self.assertEqual(train["data"]["dataset"]["version"], "revision-v8")
             self.assertEqual(duke_eval["evaluation"]["dataset_pointer"], "/tmp/inbox-v8.dvc")
             self.assertEqual(params["v2_pipeline"]["model_version"], 8)
             self.assertEqual(params["v2_pipeline"]["release_id"], "market1501-duke-vit-bnneck:v8")
             self.assertEqual(params["v2_pipeline"]["release_slug"], "market1501-duke-vit-bnneck-v8")
             self.assertEqual(params["v2_pipeline"]["duke_root"], "/tmp/inbox-v8")
+            self.assertEqual(params["v2_pipeline"]["target_dataset"], "msmt17-demo")
+            self.assertEqual(params["v2_pipeline"]["target_dataset_version"], "revision-v8")
             self.assertEqual(policy["release_id"], "market1501-duke-vit-bnneck:v8")
             self.assertEqual(forgetting["release_id"], "market1501-duke-vit-bnneck:v8")
 

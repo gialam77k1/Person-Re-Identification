@@ -527,7 +527,7 @@ stages:
       - v2_pipeline.preprocessing_contract
       - v2_pipeline.validation_policy
       - configs/catastrophic_forgetting.yaml:
-          - duke_improvement
+          - target_improvement
           - market1501_retention
     outs:
       - artifacts/pipeline/${v2_pipeline.release_slug}/release/model_manifest.json

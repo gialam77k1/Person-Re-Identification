@@ -39,7 +39,7 @@ class V2DVCReleaseTest(unittest.TestCase):
             checkpoint_manifest = self.write_json(root, "checkpoint.json", {"release_id": "market1501-duke-vit-bnneck:v2", "checkpoint_sha256": sha256_file(checkpoint), "mlflow_run_id": "run-1", "training_config_sha256": "c" * 64, "git_commit": "git", "training_git_commit": "train-git", "best_epoch": 9, "dataset_revisions": {"duke": "msmt.dir", "market1501": "market.dir"}})
             data = self.write_json(root, "data.json", {"passed": True})
             common = {"release_id": "market1501-duke-vit-bnneck:v2", "checkpoint_sha256": sha256_file(checkpoint)}
-            msmt = self.write_json(root, "msmt.json", {**common, "rank1": 0.4, "rank5": 0.6, "mAP": 0.3, "mINP": 0.2})
+            msmt = self.write_json(root, "msmt.json", {**common, "dataset": "msmt17-demo", "rank1": 0.4, "rank5": 0.6, "mAP": 0.3, "mINP": 0.2})
             market = self.write_json(root, "market.json", {**common, "rank1": 0.9, "rank5": 0.95, "mAP": 0.85, "mINP": 0.7})
             forgetting = self.write_json(root, "forget.json", {"status": "PASS", "passed": True})
             onnx_manifest = self.write_json(root, "onnx.json", {"release_id": "market1501-duke-vit-bnneck:v2", "input_name": "images", "input_dtype": "float32", "input_shape": [1, 3, 224, 224], "output_name": "embeddings", "output_dtype": "float32", "embedding_dim": 512, "preserve_aspect_ratio": True, "files": {"graph": {"sha256": sha256_file(onnx)}, "external_weights": {"sha256": sha256_file(root / "model.onnx.data")}}})
@@ -59,6 +59,8 @@ class V2DVCReleaseTest(unittest.TestCase):
             self.assertEqual(manifest["source"]["config_sha256"], "c" * 64)
             self.assertEqual(manifest["release"]["status"], "validated")
             self.assertEqual(manifest["reference"]["embedding_dim"], 512)
+            self.assertEqual(manifest["model"]["training_dataset"], "msmt17-demo")
+            self.assertIn("target", manifest["quality_metrics"])
             self.assertEqual(manifest["contract"]["embedding_dim"], 512)
             self.assertTrue(any(check["name"] == "onnx_parity_cosine" for check in report["checks"]))
 

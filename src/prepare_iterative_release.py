@@ -24,7 +24,8 @@ def update_yaml(path: Path, updates: dict) -> None:
 def prepare(
     *, source_release: str, target_release: str, checkpoint: str, run_root: str,
     target_epochs: int | None = None, dataset_root: str | None = None,
-    dataset_pointer: str | None = None,
+    dataset_pointer: str | None = None, dataset_name: str | None = None,
+    dataset_version: str | None = None,
 ) -> dict[str, str | int]:
     match = VERSION.fullmatch(target_release)
     if match is None:
@@ -48,11 +49,18 @@ def prepare(
             raise ValueError("target_epochs must be positive")
         train_updates["train"] = {"epochs": target_epochs}
     update_yaml(Path("configs/duke_v2_train.yaml"), train_updates)
-    if dataset_root:
+    if dataset_root or dataset_name or dataset_version:
         for config_path in (Path("configs/duke_v2_train.yaml"), Path("configs/duke_v2_eval.yaml")):
             payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-            payload.setdefault("data", {}).setdefault("location", {})["root"] = dataset_root
-            payload.setdefault("evaluation", {})["dataset_pointer"] = dataset_pointer
+            data = payload.setdefault("data", {})
+            if dataset_root:
+                data.setdefault("location", {})["root"] = dataset_root
+            if dataset_name:
+                data.setdefault("dataset", {})["name"] = dataset_name
+            if dataset_version:
+                data.setdefault("dataset", {})["version"] = dataset_version
+            if dataset_pointer:
+                payload.setdefault("evaluation", {})["dataset_pointer"] = dataset_pointer
             config_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     update_yaml(
         Path("configs/duke_v2_eval.yaml"),
@@ -84,6 +92,10 @@ def prepare(
         payload["v2_pipeline"]["duke_root"] = dataset_root
     if dataset_pointer:
         payload["v2_pipeline"]["duke_pointer"] = dataset_pointer
+    if dataset_name:
+        payload["v2_pipeline"]["target_dataset"] = dataset_name
+    if dataset_version:
+        payload["v2_pipeline"]["target_dataset_version"] = dataset_version
     params.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     return {
         "source_release": source_release,
@@ -93,6 +105,8 @@ def prepare(
         "run_root": run_root,
         "pipeline_root": pipeline_root,
         "base_checkpoint": checkpoint,
+        "target_dataset": dataset_name or "",
+        "target_dataset_version": dataset_version or "",
         "target_epochs": int(
             yaml.safe_load(Path("configs/duke_v2_train.yaml").read_text(encoding="utf-8"))["train"]["epochs"]
         ),
@@ -108,6 +122,8 @@ def main() -> None:
     parser.add_argument("--target-epochs", type=int)
     parser.add_argument("--dataset-root")
     parser.add_argument("--dataset-pointer")
+    parser.add_argument("--dataset-name")
+    parser.add_argument("--dataset-version")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     result = prepare(
@@ -118,6 +134,8 @@ def main() -> None:
         target_epochs=args.target_epochs,
         dataset_root=args.dataset_root,
         dataset_pointer=args.dataset_pointer,
+        dataset_name=args.dataset_name,
+        dataset_version=args.dataset_version,
     )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
