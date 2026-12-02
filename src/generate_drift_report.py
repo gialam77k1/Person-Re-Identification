@@ -40,7 +40,24 @@ def load_embeddings(path: Path, release_id: str | None = None) -> np.ndarray:
 def load_current_embeddings(
     path: Path, release_id: str, embedding_dim: int
 ) -> np.ndarray:
-    """Load runtime samples without treating a missing/empty window as a fault."""
+    """Load batch ``.npy`` or release-filtered runtime JSONL embeddings.
+
+    Cross-domain pre-approval writes an immutable NumPy matrix and records its
+    release in the accompanying metadata. Online drift monitoring instead uses
+    rotating JSONL windows whose rows must be filtered by release.  Keeping the
+    two formats explicit prevents a binary ``.npy`` file from being decoded as
+    UTF-8 while preserving release isolation for runtime samples.
+    """
+    if path.suffix.lower() == ".npy":
+        if not path.is_file():
+            return np.empty((0, embedding_dim), dtype=np.float64)
+        values = load_embeddings(path)
+        if values.shape[1] != embedding_dim:
+            raise ValueError(
+                f"Current embeddings in {path} do not have dimension {embedding_dim}."
+            )
+        return values
+
     if not path.is_file() and not path.with_suffix(f"{path.suffix}.previous").is_file():
         return np.empty((0, embedding_dim), dtype=np.float64)
     rows: list[list[float]] = []

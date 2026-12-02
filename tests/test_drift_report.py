@@ -90,6 +90,24 @@ class DriftReportTest(unittest.TestCase):
             loaded = load_current_embeddings(path, "model:v2", 16)
             self.assertEqual(loaded.shape, (1, 16))
 
+    def test_cross_domain_numpy_samples_are_loaded_as_binary(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "current_embeddings.npy"
+            expected = np.arange(48, dtype=np.float32).reshape(3, 16)
+            np.save(path, expected)
+
+            loaded = load_current_embeddings(path, "model:v2", 16)
+
+            np.testing.assert_array_equal(loaded, expected.astype(np.float64))
+
+    def test_cross_domain_numpy_dimension_must_match_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "current_embeddings.npy"
+            np.save(path, np.ones((3, 8), dtype=np.float32))
+
+            with self.assertRaisesRegex(ValueError, "do not have dimension 16"):
+                load_current_embeddings(path, "model:v2", 16)
+
     def test_sampler_rotates_window_when_serving_release_changes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "current_embeddings.jsonl"
