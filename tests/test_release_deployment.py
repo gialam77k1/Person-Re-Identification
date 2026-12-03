@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from src.release_deployment import (
@@ -18,6 +19,7 @@ from src.release_deployment import (
     materialize_serving_bundle,
     production_runtime_environment,
     resolve_monitoring_storage_path,
+    rollback,
     runtime_snapshot_record,
     select_rollback_record,
     validate_candidate,
@@ -280,6 +282,73 @@ class ReleaseDeploymentTest(unittest.TestCase):
             self.assertEqual(selected["release_id"], "model:v1")
             self.assertEqual(lock.name, "dvc.lock")
             self.assertEqual(lock.parent.name.split("-")[0], "model")
+
+    def test_rollback_uses_immutable_serving_bundle_without_dvc_pull(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifacts_root = root / "serving/deadbeef/artifacts"
+            artifacts_root.mkdir(parents=True)
+            previous_lock = root / "previous.dvc.lock"
+            previous_lock.write_text("schema: '2.0'\n", encoding="utf-8")
+            previous = {
+                "release_id": "model:v17",
+                "image": "api:abc-model-v17",
+                "image_git_commit": "a" * 40,
+                "manifest": "artifacts/releases/v17/release/model_manifest.json",
+                "validation_report": "artifacts/releases/v17/release/validation_report.json",
+                "triton_model_repository": "artifacts/releases/v17/triton/model_repository",
+                "serving_artifacts_root": str(artifacts_root),
+                "dvc_stage": "package_triton",
+            }
+            args = SimpleNamespace(state_root=str(root), environment="production")
+
+            with (
+                patch(
+                    "src.release_deployment.select_rollback_record",
+                    return_value=(previous, previous_lock),
+                ),
+                patch("src.release_deployment.subprocess.run") as run,
+                patch("src.release_deployment.deploy", return_value=previous) as deploy,
+            ):
+                result = rollback(args)
+
+            self.assertEqual(result["release_id"], "model:v17")
+            run.assert_not_called()
+            self.assertEqual(args.source_repository_root, str(artifacts_root.parent))
+            self.assertEqual(args.deployment_lock, str(previous_lock))
+            deploy.assert_called_once_with(args, is_rollback=True)
+
+    def test_legacy_dvc_fallback_restores_checkout_lock_after_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout_lock = root / "dvc.lock"
+            checkout_lock.write_text("current-lock\n", encoding="utf-8")
+            previous_lock = root / "previous.dvc.lock"
+            previous_lock.write_text("historical-lock\n", encoding="utf-8")
+            previous = {
+                "release_id": "model:v8",
+                "dvc_stage": "package_triton",
+            }
+            args = SimpleNamespace(state_root=str(root), environment="production")
+
+            with (
+                patch("src.release_deployment.ROOT", root),
+                patch(
+                    "src.release_deployment.select_rollback_record",
+                    return_value=(previous, previous_lock),
+                ),
+                patch(
+                    "src.release_deployment.subprocess.run",
+                    side_effect=subprocess.CalledProcessError(1, "dvc pull"),
+                ),
+            ):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    rollback(args)
+
+            self.assertEqual(
+                checkout_lock.read_text(encoding="utf-8"),
+                "current-lock\n",
+            )
 
     def test_failed_deployment_rolls_back_to_current_release(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
