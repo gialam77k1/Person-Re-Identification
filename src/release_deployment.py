@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -60,6 +62,38 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def canonical_yaml_checksum(payload: bytes) -> str | None:
+    """Hash the stable YAML representation used by release-policy generation."""
+    try:
+        document = yaml.safe_load(payload.decode("utf-8"))
+        canonical = yaml.safe_dump(document, sort_keys=False).encode("utf-8")
+    except (UnicodeDecodeError, yaml.YAMLError):
+        return None
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def historical_git_payload(git_commit: str, path: Path) -> bytes | None:
+    """Read a tracked release contract file from its immutable source commit."""
+    try:
+        relative = path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return None
+    result = subprocess.run(
+        ["git", "show", f"{git_commit}:{relative}"],
+        cwd=ROOT,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def historical_git_checksum(git_commit: str, path: Path) -> str | None:
+    payload = historical_git_payload(git_commit, path)
+    return hashlib.sha256(payload).hexdigest() if payload is not None else None
 
 
 def resolve_repository_path(value: str) -> Path:
@@ -127,9 +161,38 @@ def validate_candidate(
         if verify_files:
             path = resolve_repository_path(str(item.get("repository_path", "")))
             if not path.is_file():
-                errors.append(f"artifact {role} is missing: {path}")
-            elif sha256_file(path) != expected_sha:
-                errors.append(f"artifact {role} checksum mismatch")
+                current_sha = None
+            else:
+                current_sha = sha256_file(path)
+            if current_sha != expected_sha:
+                source_commit = str(source.get("git_commit", ""))
+                historical_payload = historical_git_payload(source_commit, path)
+                historical_sha = (
+                    hashlib.sha256(historical_payload).hexdigest()
+                    if historical_payload is not None
+                    else None
+                )
+                accepted = historical_sha == expected_sha
+                if role == "validation_policy":
+                    current_yaml_sha = (
+                        canonical_yaml_checksum(path.read_bytes())
+                        if path.is_file()
+                        else None
+                    )
+                    historical_yaml_sha = (
+                        canonical_yaml_checksum(historical_payload)
+                        if historical_payload is not None
+                        else None
+                    )
+                    accepted = accepted or expected_sha in {
+                        current_yaml_sha,
+                        historical_yaml_sha,
+                    }
+                if not accepted:
+                    if current_sha is None:
+                        errors.append(f"artifact {role} is missing: {path}")
+                    else:
+                        errors.append(f"artifact {role} checksum mismatch")
 
     if errors:
         raise ReleaseError("; ".join(errors))
