@@ -297,8 +297,44 @@ jobs:
             --alias champion \
             --tracking-uri "${MLFLOW_TRACKING_URI:-http://localhost:5000}" \
             --output "artifacts/deployments/production/registry_promotion.json"
+
+      - name: Verify production release alignment
+        env:
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          set -a
+          source .env.mlops
+          set +a
+          ./scripts/deploy_local.sh verify-alignment \
+            --environment production \
+            --tracking-uri "${MLFLOW_TRACKING_URI:-http://localhost:5000}" \
+            --registry-alias champion \
+            --output "artifacts/deployments/production/release_alignment.json"
           python scripts/control_callback.py "${{ inputs.cycle_id }}" production_approval PASS \
             --progress 1 --detail "Production model and matching Qdrant index deployed; active Qdrant alias and MLflow champion now point to $RELEASE_ID"
+
+      - name: Restore previous production release after transaction failure
+        if: ${{ failure() }}
+        continue-on-error: true
+        run: |
+          set -a
+          source .env.mlops
+          set +a
+          result="$RUNNER_TEMP/release-compensation.json"
+          ./scripts/deploy_local.sh rollback \
+            --environment production \
+            --output "$result"
+          restored_release="$(jq -er '.release_id' "$result")"
+          conda run --no-capture-output -n reid python -m src.promote_registry_release \
+            --release-id "$restored_release" \
+            --alias champion \
+            --tracking-uri "${MLFLOW_TRACKING_URI:-http://localhost:5000}" \
+            --output "$RUNNER_TEMP/release-compensation-registry.json"
+          ./scripts/deploy_local.sh verify-alignment \
+            --environment production \
+            --tracking-uri "${MLFLOW_TRACKING_URI:-http://localhost:5000}" \
+            --registry-alias champion \
+            --output "$RUNNER_TEMP/release-compensation-alignment.json"
 
   report-release-failure:
     name: Report release failure to Control Center

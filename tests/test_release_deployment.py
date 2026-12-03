@@ -19,6 +19,7 @@ from src.release_deployment import (
     select_rollback_record,
     validate_candidate,
     validate_image_reference,
+    verify_release_alignment,
     write_deployment_state,
     write_pending_state,
     write_production_runtime_environment,
@@ -211,6 +212,48 @@ class ReleaseDeploymentTest(unittest.TestCase):
             self.assertEqual(previous, first)
             self.assertTrue((state_root / "staging/current.dvc.lock").is_file())
             self.assertTrue((state_root / "staging/previous.dvc.lock").is_file())
+            history = list((state_root / "staging/history").glob("*/record.json"))
+            self.assertEqual(len(history), 2)
+
+    def test_same_release_retry_does_not_overwrite_previous(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state_root = Path(directory)
+            first = {"release_id": "model:v1", "image": "api:aaa-model-v1"}
+            second = {"release_id": "model:v2", "image": "api:bbb-model-v2"}
+            write_deployment_state(state_root, "production", first)
+            write_deployment_state(state_root, "production", second)
+            write_deployment_state(state_root, "production", second | {"rollback": False})
+
+            previous = json.loads(
+                (state_root / "production/previous.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(previous["release_id"], "model:v1")
+
+    def test_rollback_falls_back_to_latest_distinct_immutable_history(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state_root = Path(directory)
+            first = {
+                "release_id": "model:v1",
+                "image": "api:aaa-model-v1",
+                "deployed_at": "2026-01-01T00:00:00+00:00",
+            }
+            second = {
+                "release_id": "model:v2",
+                "image": "api:bbb-model-v2",
+                "deployed_at": "2026-02-01T00:00:00+00:00",
+            }
+            write_deployment_state(state_root, "production", first)
+            write_deployment_state(state_root, "production", second)
+            # Simulate legacy state corruption where a retry copied current into previous.
+            (state_root / "production/previous.json").write_text(
+                json.dumps(second), encoding="utf-8"
+            )
+
+            selected, lock = select_rollback_record(state_root, "production")
+
+            self.assertEqual(selected["release_id"], "model:v1")
+            self.assertEqual(lock.name, "dvc.lock")
+            self.assertEqual(lock.parent.name.split("-")[0], "model")
 
     def test_failed_deployment_rolls_back_to_current_release(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -222,6 +265,90 @@ class ReleaseDeploymentTest(unittest.TestCase):
             selected, lock = select_rollback_record(state_root, "production")
             self.assertEqual(selected, current)
             self.assertEqual(lock, state_root / "production/current.dvc.lock")
+
+    def test_release_alignment_requires_runtime_qdrant_and_registry_match(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state_root = Path(directory)
+            production = state_root / "production"
+            production.mkdir()
+            (production / "current.json").write_text(
+                json.dumps(
+                    {
+                        "release_id": "model:v3",
+                        "qdrant_collection": "collection-v3",
+                        "qdrant_alias": "active",
+                        "triton_model_name": "reid_embedding",
+                        "triton_model_version": "3",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            responses = {
+                "/ready": {"status": "ready"},
+                "/model-info": {
+                    "release_id": "model:v3",
+                    "qdrant_collection": "collection-v3",
+                    "model_name": "reid_embedding",
+                    "model_version": "3",
+                },
+            }
+            with (
+                patch("src.release_deployment.api_json", side_effect=lambda _, endpoint: responses[endpoint]),
+                patch("src.release_deployment.QdrantReleaseIndex") as qdrant_type,
+                patch("src.release_deployment.registry_alias_release", return_value="model:v3"),
+            ):
+                qdrant_type.return_value.alias_target.return_value = "collection-v3"
+                report = verify_release_alignment(
+                    state_root,
+                    "production",
+                    "http://api",
+                    "http://qdrant",
+                    tracking_uri="http://mlflow",
+                )
+
+            self.assertEqual(report["status"], "SYNCHRONIZED")
+            self.assertEqual(report["registry_release"], "model:v3")
+
+    def test_release_alignment_rejects_registry_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state_root = Path(directory)
+            production = state_root / "production"
+            production.mkdir()
+            (production / "current.json").write_text(
+                json.dumps(
+                    {
+                        "release_id": "model:v3",
+                        "qdrant_collection": "collection-v3",
+                        "qdrant_alias": "active",
+                        "triton_model_name": "reid_embedding",
+                        "triton_model_version": "3",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            responses = {
+                "/ready": {"status": "ready"},
+                "/model-info": {
+                    "release_id": "model:v3",
+                    "qdrant_collection": "collection-v3",
+                    "model_name": "reid_embedding",
+                    "model_version": "3",
+                },
+            }
+            with (
+                patch("src.release_deployment.api_json", side_effect=lambda _, endpoint: responses[endpoint]),
+                patch("src.release_deployment.QdrantReleaseIndex") as qdrant_type,
+                patch("src.release_deployment.registry_alias_release", return_value="model:v2"),
+            ):
+                qdrant_type.return_value.alias_target.return_value = "collection-v3"
+                with self.assertRaisesRegex(ReleaseError, "MLflow alias champion"):
+                    verify_release_alignment(
+                        state_root,
+                        "production",
+                        "http://api",
+                        "http://qdrant",
+                        tracking_uri="http://mlflow",
+                    )
 
     def test_runtime_snapshot_accepts_validated_local_bootstrap_image(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
