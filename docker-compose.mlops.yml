@@ -78,7 +78,11 @@ services:
     environment:
       # MLflow 3 validates Host headers.  Compose clients address this service
       # through `mlflow:5000`, so that DNS name must be trusted explicitly.
-      MLFLOW_ALLOWED_HOSTS: ${MLFLOW_ALLOWED_HOSTS:-localhost,127.0.0.1,mlflow,mlflow:5000,reid-mlflow,reid-mlflow:5000}
+      MLFLOW_ALLOWED_HOSTS: ${MLFLOW_ALLOWED_HOSTS:-localhost,localhost:5000,127.0.0.1,127.0.0.1:5000,mlflow,mlflow:5000,reid-mlflow,reid-mlflow:5000}
+      # This is the variable consumed directly by MLflow's FastAPI workers.
+      # Keep both names because start_mlflow_server.py also supports the
+      # project-level MLFLOW_ALLOWED_HOSTS override.
+      MLFLOW_SERVER_ALLOWED_HOSTS: ${MLFLOW_ALLOWED_HOSTS:-localhost,localhost:5000,127.0.0.1,127.0.0.1:5000,mlflow,mlflow:5000,reid-mlflow,reid-mlflow:5000}
     depends_on:
       postgres:
         condition: service_healthy
