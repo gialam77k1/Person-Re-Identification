@@ -23,8 +23,15 @@ def main() -> None:
     # security middleware.
     allowed_hosts = os.environ.get(
         "MLFLOW_ALLOWED_HOSTS",
-        "localhost,127.0.0.1,mlflow,mlflow:5000,reid-mlflow,reid-mlflow:5000",
+        "localhost,localhost:5000,127.0.0.1,127.0.0.1:5000,"
+        "mlflow,mlflow:5000,reid-mlflow,reid-mlflow:5000",
     )
+    # MLflow's FastAPI workers read the official environment variable when
+    # constructing the security middleware.  Passing only --allowed-hosts is
+    # not sufficient in every MLflow 3.x launcher/worker combination: the
+    # parent process receives the CLI option, while a worker may fall back to
+    # the default host list and reject a browser's ``localhost:5000`` header.
+    os.environ["MLFLOW_SERVER_ALLOWED_HOSTS"] = allowed_hosts
     backend_store_uri = (
         f"postgresql+psycopg2://{postgres_user}:{postgres_password}"
         f"@postgres:5432/{postgres_database}"
