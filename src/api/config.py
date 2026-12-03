@@ -120,7 +120,12 @@ class ReleaseContract:
     external_weights_sha256: str
 
     @classmethod
-    def load(cls, manifest_path: Path) -> "ReleaseContract":
+    def load(
+        cls,
+        manifest_path: Path,
+        *,
+        repository_root: Path | None = None,
+    ) -> "ReleaseContract":
         manifest = read_json(manifest_path)
         release = manifest.get("release", {})
         source = manifest.get("source", {})
@@ -151,7 +156,19 @@ class ReleaseContract:
         preprocessing_value = contract.get("preprocessing_path")
         if not preprocessing_value:
             raise ValueError("Model manifest is missing contract.preprocessing_path.")
-        preprocessing_path = resolve_repository_path(preprocessing_value)
+        enforce_repository_root = repository_root is not None
+        repository_root = (repository_root or ROOT).resolve()
+        preprocessing_path = Path(preprocessing_value)
+        if not preprocessing_path.is_absolute():
+            preprocessing_path = repository_root / preprocessing_path
+        preprocessing_path = preprocessing_path.resolve()
+        if enforce_repository_root:
+            try:
+                preprocessing_path.relative_to(repository_root)
+            except ValueError as exc:
+                raise ValueError(
+                    "Preprocessing contract escapes the release repository root."
+                ) from exc
         preprocessing = read_json(preprocessing_path)
         preprocessing_version = int(preprocessing.get("schema_version", 0))
         if preprocessing_version <= 0:

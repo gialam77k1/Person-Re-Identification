@@ -105,12 +105,28 @@ def resolve_repository_path(value: str) -> Path:
     return candidate
 
 
+def resolve_release_path(
+    value: str | Path,
+    repository_root: Path | None = None,
+) -> Path:
+    """Resolve one release path inside a checkout or immutable serving bundle."""
+    root = (repository_root or ROOT).resolve()
+    candidate = Path(value)
+    candidate = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as exc:
+        raise ReleaseError(f"Release path escapes repository root: {value}") from exc
+    return candidate
+
+
 def validate_candidate(
     validation_report_path: Path,
     manifest_path: Path,
     expected_release_id: str,
     *,
     verify_files: bool = True,
+    repository_root: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     report = read_json(validation_report_path)
     manifest = read_json(manifest_path)
@@ -159,14 +175,16 @@ def validate_candidate(
         if report_checksums.get(role) != expected_sha:
             errors.append(f"artifact {role} differs between report and manifest")
         if verify_files:
-            path = resolve_repository_path(str(item.get("repository_path", "")))
+            repository_value = str(item.get("repository_path", ""))
+            path = resolve_release_path(repository_value, repository_root)
             if not path.is_file():
                 current_sha = None
             else:
                 current_sha = sha256_file(path)
             if current_sha != expected_sha:
                 source_commit = str(source.get("git_commit", ""))
-                historical_payload = historical_git_payload(source_commit, path)
+                historical_path = resolve_repository_path(repository_value)
+                historical_payload = historical_git_payload(source_commit, historical_path)
                 historical_sha = (
                     hashlib.sha256(historical_payload).hexdigest()
                     if historical_payload is not None
@@ -271,14 +289,20 @@ def archive_deployment_record(
     return destination
 
 
-def write_deployment_state(state_root: Path, environment: str, record: dict[str, Any]) -> None:
+def write_deployment_state(
+    state_root: Path,
+    environment: str,
+    record: dict[str, Any],
+    *,
+    repository_lock: Path | None = None,
+) -> None:
     directory = state_root / environment
     directory.mkdir(parents=True, exist_ok=True)
     current = directory / "current.json"
     previous = directory / "previous.json"
     current_lock = directory / "current.dvc.lock"
     previous_lock = directory / "previous.dvc.lock"
-    repository_lock = ROOT / "dvc.lock"
+    repository_lock = repository_lock or ROOT / "dvc.lock"
     if not repository_lock.is_file():
         raise ReleaseError("The immutable candidate dvc.lock is missing.")
 
@@ -616,6 +640,8 @@ def preflight_serving_release(
     manifest_path: Path,
     triton_repository: Path,
     expected_release_id: str,
+    *,
+    repository_root: Path | None = None,
 ) -> tuple[str, str]:
     try:
         triton_manifest = read_json(triton_repository / "triton_model_manifest.json")
@@ -623,7 +649,7 @@ def preflight_serving_release(
         model_version = str(triton_manifest.get("model_version") or "")
         if not model_name or not re.fullmatch(r"[A-Za-z0-9_.-]+", model_version):
             raise ValueError("Triton model manifest has an invalid model name or version.")
-        contract = ReleaseContract.load(manifest_path)
+        contract = ReleaseContract.load(manifest_path, repository_root=repository_root)
         if contract.release_id != expected_release_id:
             raise ValueError("Serving contract release_id does not match the deployment request.")
         verify_serving_model_artifacts(
@@ -790,28 +816,42 @@ def resolve_monitoring_storage_path(
 
 
 def deploy(args: argparse.Namespace, *, is_rollback: bool = False) -> dict[str, Any]:
-    report_path = Path(args.validation_report).resolve()
-    manifest_path = Path(args.manifest).resolve()
-    _, manifest = validate_candidate(report_path, manifest_path, args.release_id)
+    repository_root = Path(getattr(args, "source_repository_root", ROOT)).resolve()
+    report_path = resolve_release_path(args.validation_report, repository_root)
+    manifest_path = resolve_release_path(args.manifest, repository_root)
+    _, manifest = validate_candidate(
+        report_path,
+        manifest_path,
+        args.release_id,
+        repository_root=repository_root,
+    )
     if not getattr(args, "allow_local_image", False):
         validate_image_reference(args.image, args.image_git_commit, args.release_id)
 
-    triton_repository = Path(args.triton_model_repository).resolve()
+    triton_repository = resolve_release_path(args.triton_model_repository, repository_root)
     if not triton_repository.is_dir():
         raise ReleaseError(f"Triton model repository is missing: {triton_repository}")
     model_name, model_version = preflight_serving_release(
-        manifest_path, triton_repository, args.release_id
+        manifest_path,
+        triton_repository,
+        args.release_id,
+        repository_root=repository_root,
     )
     require_healthy_qdrant(os.environ.get("QDRANT_CONTAINER_NAME", "reid-qdrant"))
     qdrant = QdrantReleaseIndex(args.qdrant_url, batch_size=args.qdrant_batch_size)
-    bundle = load_reference_bundle(manifest_path, args.release_id)
+    bundle = load_reference_bundle(
+        manifest_path,
+        args.release_id,
+        root=repository_root,
+    )
     qdrant_collection = qdrant.ensure_collection(bundle)
     qdrant_alias = args.qdrant_alias or environment_alias(args.environment)
     previous_qdrant_collection = qdrant.alias_target(qdrant_alias)
     release_root = manifest_path.parents[1]
     try:
-        manifest_relative = manifest_path.relative_to(ROOT)
-        triton_relative = triton_repository.relative_to(ROOT)
+        manifest_relative = manifest_path.relative_to(repository_root)
+        report_relative = report_path.relative_to(repository_root)
+        triton_relative = triton_repository.relative_to(repository_root)
     except ValueError as exc:
         raise ReleaseError("Manifest and Triton repository must be inside the repository") from exc
 
@@ -823,7 +863,7 @@ def deploy(args: argparse.Namespace, *, is_rollback: bool = False) -> dict[str, 
         "release_id": args.release_id,
         "model_git_commit": manifest["source"]["git_commit"],
         "manifest": str(manifest_relative),
-        "validation_report": str(report_path.relative_to(ROOT)),
+        "validation_report": str(report_relative),
         "triton_model_repository": str(triton_relative),
         "dvc_stage": "package_triton",
         "deployed_at": datetime.now(timezone.utc).isoformat(),
@@ -845,12 +885,16 @@ def deploy(args: argparse.Namespace, *, is_rollback: bool = False) -> dict[str, 
             raise ReleaseError("DVC publication report has an invalid stage")
         record["dvc_stage"] = stage
     state_root = Path(args.state_root).resolve()
-    serving_artifacts_root, persistent_triton_repository = materialize_serving_bundle(
-        state_root,
-        release_root,
-        manifest_path,
-        triton_repository,
-    )
+    if repository_root == ROOT.resolve():
+        serving_artifacts_root, persistent_triton_repository = materialize_serving_bundle(
+            state_root,
+            release_root,
+            manifest_path,
+            triton_repository,
+        )
+    else:
+        serving_artifacts_root = resolve_release_path("artifacts", repository_root)
+        persistent_triton_repository = triton_repository
     record["serving_artifacts_root"] = str(serving_artifacts_root)
     record["persistent_triton_model_repository"] = str(persistent_triton_repository)
     write_pending_state(state_root, args.environment, record)
@@ -918,7 +962,13 @@ def deploy(args: argparse.Namespace, *, is_rollback: bool = False) -> dict[str, 
 
     if args.environment == "production":
         write_production_runtime_environment(state_root, record)
-    write_deployment_state(state_root, args.environment, record)
+    deployment_lock = getattr(args, "deployment_lock", None)
+    write_deployment_state(
+        state_root,
+        args.environment,
+        record,
+        repository_lock=Path(deployment_lock) if deployment_lock else None,
+    )
     return record
 
 
@@ -927,18 +977,41 @@ def rollback(args: argparse.Namespace) -> dict[str, Any]:
     stage = str(previous.get("dvc_stage", ""))
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", stage):
         raise ReleaseError("Rollback state has an invalid DVC stage")
-    shutil.copy2(previous_lock, ROOT / "dvc.lock")
-    subprocess.run(
-        [sys.executable, "-m", "dvc", "pull", "--with-deps", stage],
-        check=True,
-        cwd=ROOT,
-    )
+    serving_artifacts = previous.get("serving_artifacts_root")
+    if isinstance(serving_artifacts, str) and Path(serving_artifacts).is_dir():
+        artifacts_root = Path(serving_artifacts).resolve()
+        if artifacts_root.name != "artifacts":
+            raise ReleaseError(
+                "Immutable serving bundle has an invalid artifacts root: "
+                f"{artifacts_root}"
+            )
+        args.source_repository_root = str(artifacts_root.parent)
+    else:
+        # Legacy releases may predate persistent serving bundles. DVC remains a
+        # compatibility fallback, but its historical lock must never leak into
+        # the live checkout whether the pull succeeds or fails.
+        checkout_lock = ROOT / "dvc.lock"
+        backup = checkout_lock.read_bytes() if checkout_lock.is_file() else None
+        try:
+            shutil.copy2(previous_lock, checkout_lock)
+            subprocess.run(
+                [sys.executable, "-m", "dvc", "pull", "--with-deps", stage],
+                check=True,
+                cwd=ROOT,
+            )
+        finally:
+            if backup is None:
+                checkout_lock.unlink(missing_ok=True)
+            else:
+                checkout_lock.write_bytes(backup)
+        args.source_repository_root = str(ROOT)
     args.image = previous["image"]
     args.image_git_commit = previous["image_git_commit"]
     args.release_id = previous["release_id"]
     args.manifest = previous["manifest"]
     args.validation_report = previous["validation_report"]
     args.triton_model_repository = previous["triton_model_repository"]
+    args.deployment_lock = str(previous_lock)
     if previous.get("local_image") is True:
         args.skip_pull = True
         args.allow_local_image = True
