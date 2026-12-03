@@ -99,12 +99,38 @@ class DataInboxService:
             and linked_cycle["status"]
             in {CycleStatus.FAIL.value, CycleStatus.CANCELLED.value}
         )
+        release_pair = None
+        retryable_rollback_link = False
+        if (
+            not created
+            and batch["status"] == "DISPATCHED"
+            and linked_cycle
+            and linked_cycle["status"] == CycleStatus.PASS.value
+        ):
+            production_passed = any(
+                stage.get("name") == "production_approval"
+                and stage.get("status") == "PASS"
+                for stage in linked_cycle.get("stages", [])
+            )
+            if production_passed:
+                try:
+                    release_pair = self.releases.resolve()
+                except ValueError:
+                    release_pair = None
+                retryable_rollback_link = bool(
+                    release_pair
+                    and release_pair.source == linked_cycle.get("source_release")
+                    and release_pair.target != linked_cycle.get("target_release")
+                )
         if not created and (
             (
                 batch["status"] in {"BLOCKED", "FAILED"}
                 and (not batch.get("cycle_id") or retryable_terminal_link)
             )
-            or (batch["status"] == "DISPATCHED" and retryable_terminal_link)
+            or (
+                batch["status"] == "DISPATCHED"
+                and (retryable_terminal_link or retryable_rollback_link)
+            )
         ):
             # A release collision or transient dispatch error may be resolved by
             # the operator. A legacy retry may also point a DISPATCHED batch at
@@ -118,7 +144,7 @@ class DataInboxService:
             return batch, created
 
         try:
-            release_pair = self.releases.resolve()
+            release_pair = release_pair or self.releases.resolve()
         except ValueError as exc:
             self.store.update_inbox_batch(batch["id"], status="BLOCKED", error=str(exc))
             raise InvalidBatchError(str(exc)) from exc

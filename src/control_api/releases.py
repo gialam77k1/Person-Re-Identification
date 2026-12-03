@@ -61,12 +61,30 @@ class ReleaseResolver:
             source = self.settings.inbox_bootstrap_release
             source_kind = "bootstrap"
         target = next_release(source, self.settings.inbox_target_family)
-        existing = self.store.cycle_for_target_release(target)
-        if existing:
-            raise ValueError(
-                f"Target release {target} already belongs to cycle {existing['id']} "
-                f"({existing['status']}); promote or resolve that candidate before importing another batch."
+        while existing := self.store.cycle_for_target_release(target):
+            production = next(
+                (
+                    stage
+                    for stage in existing.get("stages", [])
+                    if stage.get("name") == "production_approval"
+                ),
+                None,
             )
+            rolled_back_release = (
+                existing.get("status") == "PASS"
+                and isinstance(production, dict)
+                and production.get("status") == "PASS"
+                and existing.get("source_release") == source
+            )
+            if not rolled_back_release:
+                raise ValueError(
+                    f"Target release {target} already belongs to cycle {existing['id']} "
+                    f"({existing['status']}); promote or resolve that candidate before importing another batch."
+                )
+            # The champion was rolled back to this cycle's source release. The
+            # promoted target remains immutable, so never overwrite it: reserve
+            # the next globally unused version for the new candidate.
+            target = next_release(target, self.settings.inbox_target_family)
         return ReleasePair(
             source=source,
             target=target,
@@ -82,9 +100,12 @@ class ReleaseResolver:
                 "alias": self.settings.registry_champion_alias,
             }
         )
+        # MLflow 3.x exposes alias lookup at /registered-models/alias. Using
+        # the older get-by-alias route makes rollback detection silently fall
+        # back to the last locally promoted cycle instead of the real champion.
         url = (
             f"{self.settings.mlflow_url}/api/2.0/mlflow/registered-models/"
-            f"get-by-alias?{query}"
+            f"alias?{query}"
         )
         try:
             payload = self.client.get_json(url)

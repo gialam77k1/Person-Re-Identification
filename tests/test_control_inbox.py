@@ -9,7 +9,8 @@ from typing import Any
 from src.control_api.config import ControlSettings
 from src.control_api.inbox import ActiveCycleError, DataInboxService, InvalidBatchError
 from src.control_api.lifecycle import LifecycleController
-from src.control_api.state import CycleStatus
+from src.control_api.releases import ReleasePair
+from src.control_api.state import CycleStatus, StageStatus
 from src.control_api.store import CycleStore
 
 
@@ -27,6 +28,14 @@ class FakeDispatcher:
 
     def download_artifact(self, run_id: str, artifact_name: str) -> dict[str, bytes]:
         return {}
+
+
+class FixedReleaseResolver:
+    def __init__(self, pair: ReleasePair) -> None:
+        self.pair = pair
+
+    def resolve(self) -> ReleasePair:
+        return self.pair
 
 
 def image(path: Path, marker: bytes) -> None:
@@ -91,6 +100,38 @@ class DataInboxServiceTest(unittest.TestCase):
         self.assertFalse(repeated_created)
         self.assertEqual(repeated["id"], batch["id"])
         self.assertEqual(len(self.dispatcher.calls), 1)
+
+    def test_promoted_batch_can_run_again_after_champion_rollback(self) -> None:
+        batch, _ = self.inbox.import_batch(
+            source_path="dukemtmc-reid/bounding_box_train",
+            dataset="dukemtmc-reid",
+            actor="operator",
+        )
+        first_cycle = self.store.get_cycle(batch["cycle_id"])
+        self.store.update_stage(
+            first_cycle["id"], "production_approval", StageStatus.PASS, progress=1.0
+        )
+        self.store.update_cycle(first_cycle["id"], status=CycleStatus.PASS)
+        self.inbox.releases = FixedReleaseResolver(
+            ReleasePair(
+                source=first_cycle["source_release"],
+                target="market1501-duke-vit-bnneck:v3",
+                source_kind="mlflow_champion",
+            )
+        )
+
+        retried, created = self.inbox.import_batch(
+            source_path="dukemtmc-reid/bounding_box_train",
+            dataset="dukemtmc-reid",
+            actor="operator",
+        )
+
+        self.assertTrue(created)
+        self.assertEqual(retried["status"], "DISPATCHED")
+        self.assertNotEqual(retried["cycle_id"], first_cycle["id"])
+        retry_cycle = self.store.get_cycle(retried["cycle_id"])
+        self.assertEqual(retry_cycle["source_release"], first_cycle["source_release"])
+        self.assertEqual(retry_cycle["target_release"], "market1501-duke-vit-bnneck:v3")
 
     def test_active_cycle_blocks_a_second_import(self) -> None:
         batch, _ = self.inbox.import_batch(

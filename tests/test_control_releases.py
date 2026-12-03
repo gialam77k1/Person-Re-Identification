@@ -14,8 +14,10 @@ from src.control_api.store import CycleStore
 class FakeHttpClient:
     def __init__(self, payload: dict | None = None) -> None:
         self.payload = payload
+        self.urls: list[str] = []
 
-    def get_json(self, _url: str) -> dict:
+    def get_json(self, url: str) -> dict:
+        self.urls.append(url)
         if self.payload is None:
             from src.control_api.clients import ControlUpstreamError
 
@@ -49,20 +51,22 @@ class ReleaseResolverTest(unittest.TestCase):
         self.assertEqual(next_release("market1501-duke-vit-bnneck:v9", "market1501-duke-vit-bnneck"), "market1501-duke-vit-bnneck:v10")
 
     def test_mlflow_champion_is_authoritative(self) -> None:
+        client = FakeHttpClient(
+            {
+                "model_version": {
+                    "tags": [{"key": "release.id", "value": "market1501-duke-vit-bnneck:v2"}]
+                }
+            }
+        )
         pair = ReleaseResolver(
             self.settings,
             self.store,
-            FakeHttpClient(
-                {
-                    "model_version": {
-                        "tags": [{"key": "release.id", "value": "market1501-duke-vit-bnneck:v2"}]
-                    }
-                }
-            ),
+            client,
         ).resolve()
         self.assertEqual(pair.source, "market1501-duke-vit-bnneck:v2")
         self.assertEqual(pair.target, "market1501-duke-vit-bnneck:v3")
         self.assertEqual(pair.source_kind, "mlflow_champion")
+        self.assertIn("/registered-models/alias?", client.urls[0])
 
     def test_promoted_cycle_is_offline_fallback(self) -> None:
         cycle, _ = self.store.create_cycle(
@@ -106,6 +110,39 @@ class ReleaseResolverTest(unittest.TestCase):
         pair = ReleaseResolver(self.settings, self.store, FakeHttpClient()).resolve()
 
         self.assertEqual(pair.target, "market1501-duke-vit-bnneck:v2")
+
+    def test_rollback_reserves_next_unused_immutable_version(self) -> None:
+        cycle, _ = self.store.create_cycle(
+            dataset="msmt17-demo",
+            source_release="market1501-duke-vit-bnneck:v2",
+            target_release="market1501-duke-vit-bnneck:v3",
+            idempotency_key="promoted-v3",
+            actor="operator",
+        )
+        self.store.update_stage(
+            cycle["id"], "production_approval", StageStatus.PASS, progress=1.0
+        )
+        self.store.update_cycle(cycle["id"], status=CycleStatus.PASS)
+
+        pair = ReleaseResolver(
+            self.settings,
+            self.store,
+            FakeHttpClient(
+                {
+                    "model_version": {
+                        "tags": [
+                            {
+                                "key": "release.id",
+                                "value": "market1501-duke-vit-bnneck:v2",
+                            }
+                        ]
+                    }
+                }
+            ),
+        ).resolve()
+
+        self.assertEqual(pair.source, "market1501-duke-vit-bnneck:v2")
+        self.assertEqual(pair.target, "market1501-duke-vit-bnneck:v4")
 
 
 if __name__ == "__main__":
