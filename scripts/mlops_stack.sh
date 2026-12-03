@@ -130,6 +130,8 @@ verify() {
   verify_url "Triton" "http://localhost:${TRITON_HTTP_PORT:-8000}/v2/health/ready"
   verify_url "Inference API" "http://localhost:${API_PORT:-8080}/ready"
   verify_release
+  verify_url "ReID Trace API" "http://localhost:${TRACE_API_PORT:-8091}/health"
+  verify_url "ReID Trace UI" "http://localhost:${TRACE_UI_PORT:-3002}/"
   compose run --rm minio-init >/dev/null
   echo "MinIO buckets: ready"
   echo "MLOps stack verification: PASS"
