@@ -140,6 +140,21 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("restore-serving", stack)
         self.assertIn("verify_release", stack)
 
+    def test_stack_up_does_not_rebuild_release_or_mlflow_images(self) -> None:
+        stack = (ROOT / "scripts/mlops_stack.sh").read_text(encoding="utf-8")
+        self.assertNotIn("compose up -d --build", stack)
+        self.assertIn("prepare_local_images", stack)
+        self.assertIn("compose build control-api control-ui trace-api trace-ui", stack)
+        self.assertIn("compose up -d --no-build", stack)
+
+    def test_mlflow_build_does_not_depend_on_ghcr(self) -> None:
+        dockerfile = (ROOT / "docker/mlflow/Dockerfile").read_text(encoding="utf-8")
+        compose = (ROOT / "docker-compose.mlops.yml").read_text(encoding="utf-8")
+        self.assertIn("python:3.10-slim-bookworm", dockerfile)
+        self.assertIn("mlflow==3.10.0", dockerfile)
+        self.assertNotIn("ghcr.io/mlflow/mlflow", dockerfile)
+        self.assertNotIn("ghcr.io/mlflow/mlflow", compose)
+
 
 if __name__ == "__main__":
     unittest.main()
