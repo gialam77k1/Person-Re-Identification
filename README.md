@@ -52,6 +52,10 @@ Inference API (:8080)
   → Triton (:8000) tạo embedding 512 chiều
   → Qdrant (:6333) tìm kiếm cosine top-k
 
+ReID Trace (:3002)
+  → Trace API (:8091) xác minh champion và tạo timeline camera mô phỏng
+  → MinIO giữ ảnh gốc, Qdrant giữ gallery embedding theo từng model release
+
 MLflow + PostgreSQL + MinIO   tracking, registry và artifact
 Prometheus + Grafana          system/model metrics và drift
 DVC + MinIO                   version hóa dataset và model artifact
@@ -150,6 +154,8 @@ timeline từ Control API. Approval, promotion và rollback đều được ghi 
 | Control Center | http://localhost:3001 | Vận hành toàn bộ lifecycle |
 | Control API | http://localhost:8090/docs | API điều phối và audit |
 | Inference API | http://localhost:8080/docs | Swagger cho `/embed` và `/search` |
+| ReID Trace | http://localhost:3002 | Web tìm người và lịch sử xuất hiện đa camera |
+| Trace API | http://localhost:8091/docs | Gallery mô phỏng và tìm kiếm theo champion |
 | MLflow | http://localhost:5000 | Runs, artifacts và Model Registry |
 | Grafana | http://localhost:3000 | Monitoring và drift dashboards |
 | Prometheus | http://localhost:9090 | Metrics và alert rules |
@@ -267,6 +273,7 @@ phiên bản (`v1 → v2`, `v2 → v3`, ...) và rollback luôn khôi phục c�
 configs/                 Training, evaluation và validation policy
 src/                     Model, training, evaluation, API và Control API
 control-ui/              Next.js MLOps Control Center
+trace-ui/                Next.js ReID Trace dành cho người dùng cuối
 scripts/                 Entry point local, CI, DVC và deployment
 .github/workflows/       CI, drift, retraining, release và rollback
 model_releases/          Manifest, contract và checksum nhỏ theo release
@@ -283,6 +290,7 @@ không được commit vào Git. Git chỉ lưu code, config, DVC pointer, manif
 ## Tài liệu chi tiết
 
 - [MLOps Control Center](docs/MLOPS_CONTROL_CENTER.md)
+- [ReID Trace](docs/REID_TRACE.md)
 - [Hạ tầng MLOps local](docs/MLOPS_LOCAL.md)
 - [DukeMTMC-reID v2 training](docs/DUKE_V2_TRAINING.md)
 - [Cross-domain drift](docs/DUKE_CROSS_DOMAIN.md)

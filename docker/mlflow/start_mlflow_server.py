@@ -16,6 +16,15 @@ def main() -> None:
     postgres_password = quote_plus(require_environment("POSTGRES_PASSWORD"))
     postgres_database = quote_plus(require_environment("POSTGRES_DB"))
     artifact_bucket = require_environment("MLFLOW_ARTIFACT_BUCKET")
+    # MLflow 3 enables Host-header validation by default.  Docker services use
+    # the Compose DNS name (``mlflow:5000``), which is intentionally not part
+    # of MLflow's localhost/private-IP defaults.  Keep the allow-list explicit
+    # so internal clients can reach the registry without disabling the
+    # security middleware.
+    allowed_hosts = os.environ.get(
+        "MLFLOW_ALLOWED_HOSTS",
+        "localhost,127.0.0.1,mlflow,mlflow:5000,reid-mlflow,reid-mlflow:5000",
+    )
     backend_store_uri = (
         f"postgresql+psycopg2://{postgres_user}:{postgres_password}"
         f"@postgres:5432/{postgres_database}"
@@ -29,6 +38,8 @@ def main() -> None:
             "0.0.0.0",
             "--port",
             "5000",
+            "--allowed-hosts",
+            allowed_hosts,
             "--backend-store-uri",
             backend_store_uri,
             "--serve-artifacts",

@@ -75,6 +75,10 @@ services:
     restart: unless-stopped
     env_file:
       - .env.mlops
+    environment:
+      # MLflow 3 validates Host headers.  Compose clients address this service
+      # through `mlflow:5000`, so that DNS name must be trusted explicitly.
+      MLFLOW_ALLOWED_HOSTS: ${MLFLOW_ALLOWED_HOSTS:-localhost,127.0.0.1,mlflow,mlflow:5000,reid-mlflow,reid-mlflow:5000}
     depends_on:
       postgres:
         condition: service_healthy
@@ -279,6 +283,78 @@ services:
     networks:
       - mlops
 
+  trace-api:
+    build:
+      context: .
+      dockerfile: docker/trace-api/Dockerfile
+    image: person-reid/trace-api:0.1.0
+    container_name: reid-trace-api
+    restart: unless-stopped
+    env_file:
+      - .env.mlops
+    environment:
+      TRACE_DATABASE_PATH: /data/trace.db
+      TRACE_INFERENCE_API_URL: http://inference-api:8080
+      TRACE_MLFLOW_URL: http://mlflow:5000
+      TRACE_QDRANT_URL: http://qdrant:6333
+      TRACE_QDRANT_ALIAS: ${TRACE_QDRANT_ALIAS:-reid_gallery_active}
+      TRACE_CHAMPION_ALIAS: ${CONTROL_REGISTRY_CHAMPION_ALIAS:-champion}
+      TRACE_S3_ENDPOINT_URL: http://minio:9000
+      TRACE_S3_BUCKET: ${TRACE_S3_BUCKET:-reid-trace-gallery}
+      TRACE_MATCH_THRESHOLD: ${TRACE_MATCH_THRESHOLD:-0.60}
+      TRACE_MAX_UPLOAD_BYTES: ${TRACE_MAX_UPLOAD_BYTES:-10485760}
+      TRACE_MAX_GALLERY_UPLOAD_BYTES: ${TRACE_MAX_GALLERY_UPLOAD_BYTES:-536870912}
+      TRACE_CHAMPION_POLL_SECONDS: ${TRACE_CHAMPION_POLL_SECONDS:-30}
+      TRACE_CORS_ORIGINS: http://localhost:${TRACE_UI_PORT:-3002}
+    ports:
+      - "${TRACE_API_PORT:-8091}:8091"
+    volumes:
+      - trace_data:/data
+    depends_on:
+      minio:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      inference-api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8091/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - mlops
+
+  trace-ui:
+    build:
+      context: .
+      dockerfile: docker/trace-ui/Dockerfile
+    image: person-reid/trace-ui:0.1.0
+    container_name: reid-trace-ui
+    restart: unless-stopped
+    environment:
+      TRACE_API_URL: http://trace-api:8091
+    ports:
+      - "${TRACE_UI_PORT:-3002}:3002"
+    depends_on:
+      trace-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3002"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - mlops
+
   prometheus:
     image: prom/prometheus:v3.5.0
     container_name: reid-prometheus
@@ -409,6 +485,8 @@ volumes:
     name: reid-alertmanager-data
   control_data:
     name: reid-control-data
+  trace_data:
+    name: reid-trace-data
 
 networks:
   mlops:
