@@ -51,7 +51,7 @@ services:
       context: .
       dockerfile: docker/mlflow/Dockerfile
       args:
-        MLFLOW_BASE_IMAGE: ghcr.io/mlflow/mlflow:v3.10.0
+        MLFLOW_BASE_IMAGE: python:3.10-slim-bookworm
     image: person-reid/mlflow:3.10.0
     container_name: reid-minio-init
     restart: "no"
@@ -69,7 +69,7 @@ services:
       context: .
       dockerfile: docker/mlflow/Dockerfile
       args:
-        MLFLOW_BASE_IMAGE: ghcr.io/mlflow/mlflow:v3.10.0
+        MLFLOW_BASE_IMAGE: python:3.10-slim-bookworm
     image: person-reid/mlflow:3.10.0
     container_name: reid-mlflow
     restart: unless-stopped

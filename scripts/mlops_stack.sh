@@ -62,6 +62,22 @@ compose() {
     -f "${COMPOSE_FILE}" "$@"
 }
 
+prepare_local_images() {
+  # The production inference image is immutable and selected by runtime.env.
+  # Never rebuild it as part of a generic stack startup. Likewise, reuse the
+  # shared MLflow/minio-init image when it already exists; rebuilding every
+  # service made `up` depend on GHCR and could remove a healthy stack before a
+  # remote base-image failure was reported.
+  if ! docker image inspect person-reid/mlflow:3.10.0 >/dev/null 2>&1; then
+    echo "Building missing local MLflow image..."
+    compose build mlflow
+  else
+    echo "Reusing local MLflow image: person-reid/mlflow:3.10.0"
+  fi
+
+  compose build control-api control-ui trace-api trace-ui
+}
+
 validate() {
   require_env
   load_env
@@ -145,7 +161,8 @@ case "${1:-}" in
     ;;
   up)
     validate
-    compose up -d --build
+    prepare_local_images
+    compose up -d --no-build
     compose ps
     ;;
   restore-serving)
