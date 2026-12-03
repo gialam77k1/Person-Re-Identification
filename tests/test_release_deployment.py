@@ -13,6 +13,7 @@ from src.release_deployment import (
     ReleaseError,
     build_image_reference,
     build_compose_environment,
+    canonical_yaml_checksum,
     historical_git_checksum,
     materialize_serving_bundle,
     production_runtime_environment,
@@ -79,6 +80,15 @@ class ReleaseDeploymentTest(unittest.TestCase):
         self.assertEqual(
             run.call_args.args[0],
             ["git", "show", f"{'a' * 40}:configs/policy.yaml"],
+        )
+
+    def test_canonical_yaml_checksum_ignores_comments_and_layout(self) -> None:
+        commented = b"schema: 1\n# policy note\nquality: {rank1: 0.8}\n"
+        generated = b"schema: 1\nquality:\n  rank1: 0.8\n"
+
+        self.assertEqual(
+            canonical_yaml_checksum(commented),
+            canonical_yaml_checksum(generated),
         )
 
     def test_compose_uses_absolute_host_path_for_triton_bind_mount(self) -> None:
