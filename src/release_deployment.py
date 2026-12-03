@@ -158,6 +158,56 @@ def validate_image_reference(image: str, git_commit: str, release_id: str) -> No
         raise ReleaseError(f"image must end with {expected_suffix}")
 
 
+def deployment_identity(record: dict[str, Any]) -> str:
+    """Return a stable identity for one immutable serving release."""
+    fields = {
+        key: record.get(key)
+        for key in (
+            "release_id",
+            "image",
+            "image_git_commit",
+            "model_git_commit",
+            "manifest",
+            "qdrant_collection",
+            "qdrant_manifest_sha256",
+        )
+    }
+    return hashlib.sha256(
+        json.dumps(fields, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def archive_deployment_record(
+    directory: Path,
+    record: dict[str, Any],
+    repository_lock: Path,
+) -> Path:
+    """Persist a release once without ever replacing an existing history entry."""
+    release_id = str(record.get("release_id") or "unknown-release")
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", release_id).strip("-.") or "release"
+    destination = directory / "history" / f"{slug}-{deployment_identity(record)[:16]}"
+    if destination.exists():
+        archived = read_json(destination / "record.json")
+        if deployment_identity(archived) != deployment_identity(record):
+            raise ReleaseError(f"Immutable deployment history collision: {destination}")
+        if not (destination / "dvc.lock").is_file():
+            raise ReleaseError(f"Immutable deployment history is incomplete: {destination}")
+        return destination
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix=f".{destination.name}-", dir=destination.parent))
+    try:
+        (temporary / "record.json").write_text(
+            json.dumps(record, indent=2) + "\n", encoding="utf-8"
+        )
+        shutil.copy2(repository_lock, temporary / "dvc.lock")
+        temporary.replace(destination)
+    except Exception:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise
+    return destination
+
+
 def write_deployment_state(state_root: Path, environment: str, record: dict[str, Any]) -> None:
     directory = state_root / environment
     directory.mkdir(parents=True, exist_ok=True)
@@ -165,17 +215,27 @@ def write_deployment_state(state_root: Path, environment: str, record: dict[str,
     previous = directory / "previous.json"
     current_lock = directory / "current.dvc.lock"
     previous_lock = directory / "previous.dvc.lock"
-    if current.is_file():
-        shutil.copy2(current, previous)
-    if current_lock.is_file():
-        shutil.copy2(current_lock, previous_lock)
-    temporary = directory / "current.json.tmp"
-    temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(current)
     repository_lock = ROOT / "dvc.lock"
     if not repository_lock.is_file():
         raise ReleaseError("The immutable candidate dvc.lock is missing.")
+
+    current_record = read_json(current) if current.is_file() else None
+    release_changed = (
+        current_record is not None
+        and current_record.get("release_id") != record.get("release_id")
+    )
+    if release_changed:
+        if not current_lock.is_file():
+            raise ReleaseError("The current deployment has no immutable dvc.lock.")
+        shutil.copy2(current, previous)
+        shutil.copy2(current_lock, previous_lock)
+        archive_deployment_record(directory, current_record, current_lock)
+
+    temporary = directory / "current.json.tmp"
+    temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(current)
     shutil.copy2(repository_lock, current_lock)
+    archive_deployment_record(directory, record, repository_lock)
     (directory / "pending.json").unlink(missing_ok=True)
 
 
@@ -240,14 +300,38 @@ def write_production_runtime_environment(
 
 def select_rollback_record(state_root: Path, environment: str) -> tuple[dict[str, Any], Path]:
     directory = state_root / environment
-    prefix = "current" if (directory / "pending.json").is_file() else "previous"
-    target = directory / f"{prefix}.json"
-    lock = directory / f"{prefix}.dvc.lock"
-    if not target.is_file():
-        raise ReleaseError(f"No rollback target recorded for {environment}")
-    if not lock.is_file():
-        raise ReleaseError(f"No immutable DVC lock recorded for {environment} rollback")
-    return read_json(target), lock
+    if (directory / "pending.json").is_file():
+        target = directory / "current.json"
+        lock = directory / "current.dvc.lock"
+        if target.is_file() and lock.is_file():
+            return read_json(target), lock
+
+    current_path = directory / "current.json"
+    current = read_json(current_path) if current_path.is_file() else {}
+    current_release = current.get("release_id")
+    previous = directory / "previous.json"
+    previous_lock = directory / "previous.dvc.lock"
+    if previous.is_file() and previous_lock.is_file():
+        record = read_json(previous)
+        if record.get("release_id") != current_release:
+            return record, previous_lock
+
+    candidates: list[tuple[str, dict[str, Any], Path]] = []
+    for record_path in (directory / "history").glob("*/record.json"):
+        lock = record_path.with_name("dvc.lock")
+        if not lock.is_file():
+            continue
+        record = read_json(record_path)
+        if record.get("release_id") == current_release:
+            continue
+        candidates.append((str(record.get("deployed_at") or ""), record, lock))
+    if candidates:
+        _, record, lock = max(candidates, key=lambda item: item[0])
+        return record, lock
+    raise ReleaseError(
+        f"No distinct rollback target recorded for {environment}; "
+        f"current release is {current_release or 'unknown'}"
+    )
 
 
 def runtime_snapshot_record(
@@ -387,6 +471,82 @@ def wait_for_release(
         if attempt + 1 < attempts:
             time.sleep(2)
     raise ReleaseError(f"Deployment smoke test failed: {last_error}")
+
+
+def registry_alias_release(tracking_uri: str, release_id: str, alias: str) -> str:
+    try:
+        import mlflow
+        from mlflow import MlflowClient
+
+        model_name = release_id.partition(":")[0]
+        mlflow.set_tracking_uri(tracking_uri)
+        version = MlflowClient().get_model_version_by_alias(model_name, alias)
+    except Exception as exc:
+        raise ReleaseError(f"Cannot resolve MLflow alias {alias}: {exc}") from exc
+    resolved = str(version.tags.get("release.id") or "")
+    if not resolved:
+        raise ReleaseError(f"MLflow alias {model_name}@{alias} has no release.id tag")
+    return resolved
+
+
+def verify_release_alignment(
+    state_root: Path,
+    environment: str,
+    api_url: str,
+    qdrant_url: str,
+    *,
+    tracking_uri: str | None = None,
+    registry_alias: str = "champion",
+) -> dict[str, Any]:
+    """Prove that state, API, Triton, Qdrant and optionally MLflow agree."""
+    state = read_json(state_root / environment / "current.json")
+    release_id = str(state.get("release_id") or "")
+    collection = str(state.get("qdrant_collection") or "")
+    alias = str(state.get("qdrant_alias") or environment_alias(environment))
+    if not release_id or not collection:
+        raise ReleaseError("Current deployment state has no release or Qdrant collection")
+
+    ready = api_json(api_url, "/ready")
+    model_info = api_json(api_url, "/model-info")
+    failures: list[str] = []
+    if ready.get("status") != "ready":
+        failures.append(f"API readiness is {ready.get('status')}")
+    if model_info.get("release_id") != release_id:
+        failures.append(f"runtime release is {model_info.get('release_id')}")
+    if model_info.get("qdrant_collection") != collection:
+        failures.append(f"runtime Qdrant collection is {model_info.get('qdrant_collection')}")
+    if str(model_info.get("model_name") or "") != str(state.get("triton_model_name") or ""):
+        failures.append(f"Triton model is {model_info.get('model_name')}")
+    if str(model_info.get("model_version") or "") != str(state.get("triton_model_version") or ""):
+        failures.append(f"Triton version is {model_info.get('model_version')}")
+
+    qdrant = QdrantReleaseIndex(qdrant_url)
+    alias_target = qdrant.alias_target(alias)
+    if alias_target != collection:
+        failures.append(f"Qdrant alias {alias} targets {alias_target}")
+
+    registry_release: str | None = None
+    if tracking_uri:
+        registry_release = registry_alias_release(tracking_uri, release_id, registry_alias)
+        if registry_release != release_id:
+            failures.append(
+                f"MLflow alias {registry_alias} targets {registry_release}"
+            )
+    if failures:
+        raise ReleaseError(
+            f"Release alignment failed for {release_id}: " + "; ".join(failures)
+        )
+    return {
+        "status": "SYNCHRONIZED",
+        "environment": environment,
+        "release_id": release_id,
+        "runtime_release": str(model_info.get("release_id")),
+        "triton_model": str(model_info.get("model_name")),
+        "triton_version": str(model_info.get("model_version")),
+        "qdrant_collection": collection,
+        "qdrant_alias": alias,
+        "registry_release": registry_release,
+    }
 
 
 def preflight_serving_release(
@@ -784,6 +944,27 @@ def parse_args() -> argparse.Namespace:
 
     rollback_parser = subparsers.add_parser("rollback", help="Restore the previous recorded release.")
     add_shared_deploy_arguments(rollback_parser, required=False)
+    rollback_parser.add_argument("--output")
+
+    alignment_parser = subparsers.add_parser(
+        "verify-alignment",
+        help="Verify runtime, Triton, Qdrant and MLflow release alignment.",
+    )
+    alignment_parser.add_argument(
+        "--environment", choices=("staging", "production"), required=True
+    )
+    alignment_parser.add_argument("--api-url", default="http://localhost:8080")
+    alignment_parser.add_argument(
+        "--qdrant-url",
+        default=os.environ.get("QDRANT_DEPLOY_URL", "http://localhost:6333"),
+    )
+    alignment_parser.add_argument(
+        "--state-root",
+        default=os.environ.get("DEPLOYMENT_STATE_ROOT", "../person-reid-deployments"),
+    )
+    alignment_parser.add_argument("--tracking-uri")
+    alignment_parser.add_argument("--registry-alias", default="champion")
+    alignment_parser.add_argument("--output")
 
     runtime_parser = subparsers.add_parser(
         "runtime-env",
@@ -828,7 +1009,26 @@ def main() -> int:
             )
             print(destination)
             return 0
+        if args.command == "verify-alignment":
+            report = verify_release_alignment(
+                Path(args.state_root).resolve(),
+                args.environment,
+                args.api_url,
+                args.qdrant_url,
+                tracking_uri=args.tracking_uri,
+                registry_alias=args.registry_alias,
+            )
+            if args.output:
+                output = Path(args.output).resolve()
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            print(json.dumps(report, indent=2))
+            return 0
         record = deploy(args) if args.command == "deploy" else rollback(args)
+        if args.command == "rollback" and args.output:
+            output = Path(args.output).resolve()
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(record, indent=2))
         return 0
     except (ReleaseError, QdrantIndexError, subprocess.CalledProcessError, KeyError) as exc:

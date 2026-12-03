@@ -112,7 +112,21 @@ class ReleaseWorkflowTest(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("deploy_local.sh rollback", rollback)
-        self.assertIn("previous model and matching Qdrant index", rollback)
+        self.assertIn("Move MLflow champion to restored production release", rollback)
+        self.assertIn("verify-alignment", rollback)
+        self.assertIn("Compensate failed rollback transaction", rollback)
+
+    def test_production_success_requires_full_release_alignment(self) -> None:
+        production = self.workflow["jobs"]["deploy-production"]["steps"]
+        names = [step["name"] for step in production]
+        promote = names.index("Promote validated registry release to champion")
+        verify = names.index("Verify production release alignment")
+        self.assertLess(promote, verify)
+        self.assertIn("verify-alignment", production[verify]["run"])
+        self.assertIn("production_approval PASS", production[verify]["run"])
+        self.assertIn(
+            "Restore previous production release after transaction failure", names
+        )
 
     def test_compose_requires_release_managed_runtime(self) -> None:
         compose = (ROOT / "docker-compose.mlops.yml").read_text(encoding="utf-8")

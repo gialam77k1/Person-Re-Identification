@@ -49,22 +49,99 @@ jobs:
         run: echo "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
       - name: Restore previous image and model release
+        id: rollback
         env:
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
-        run: >-
-          ./scripts/deploy_local.sh rollback
-          --environment "$TARGET_ENVIRONMENT"
+        run: |
+          result="$RUNNER_TEMP/rollback-result.json"
+          ./scripts/deploy_local.sh rollback \
+            --environment "$TARGET_ENVIRONMENT" \
+            --output "$result"
+          release_id="$(jq -er '.release_id' "$result")"
+          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+
+      - name: Move MLflow champion to restored production release
+        if: ${{ inputs.environment == 'production' }}
+        env:
+          RELEASE_ID: ${{ steps.rollback.outputs.release_id }}
+        run: |
+          set -a
+          source .env.mlops
+          set +a
+          conda run --no-capture-output -n reid python -m src.promote_registry_release \
+            --release-id "$RELEASE_ID" \
+            --alias champion \
+            --tracking-uri "${MLFLOW_TRACKING_URI:-http://localhost:5000}" \
+            --output "$RUNNER_TEMP/rollback-registry-promotion.json"
+
+      - name: Verify restored release alignment
+        env:
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -a
+          source .env.mlops
+          set +a
+          registry_args=()
+          if [[ "$TARGET_ENVIRONMENT" == "production" ]]; then
+            registry_args=(
+              --tracking-uri "${MLFLOW_TRACKING_URI:-http://localhost:5000}"
+              --registry-alias champion
+            )
+          fi
+          ./scripts/deploy_local.sh verify-alignment \
+            --environment "$TARGET_ENVIRONMENT" \
+            "${registry_args[@]}" \
+            --output "$RUNNER_TEMP/rollback-alignment.json"
+
+      - name: Compensate failed rollback transaction
+        if: ${{ failure() }}
+        continue-on-error: true
+        env:
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -a
+          source .env.mlops
+          set +a
+          result="$RUNNER_TEMP/rollback-compensation.json"
+          ./scripts/deploy_local.sh rollback \
+            --environment "$TARGET_ENVIRONMENT" \
+            --output "$result"
+          restored_release="$(jq -er '.release_id' "$result")"
+          registry_args=()
+          if [[ "$TARGET_ENVIRONMENT" == "production" ]]; then
+            conda run --no-capture-output -n reid python -m src.promote_registry_release \
+              --release-id "$restored_release" \
+              --alias champion \
+              --tracking-uri "${MLFLOW_TRACKING_URI:-http://localhost:5000}" \
+              --output "$RUNNER_TEMP/rollback-compensation-registry.json"
+            registry_args=(
+              --tracking-uri "${MLFLOW_TRACKING_URI:-http://localhost:5000}"
+              --registry-alias champion
+            )
+          fi
+          ./scripts/deploy_local.sh verify-alignment \
+            --environment "$TARGET_ENVIRONMENT" \
+            "${registry_args[@]}" \
+            --output "$RUNNER_TEMP/rollback-compensation-alignment.json"
 
       - name: Report successful rollback
         if: ${{ success() && inputs.cycle_id != 'manual' }}
-        run: >-
-          python scripts/control_callback.py "${{ inputs.cycle_id }}"
-          production_approval PASS --progress 1
-          --detail "Rollback restored the previous model and matching Qdrant index; release is healthy"
+        env:
+          RELEASE_ID: ${{ steps.rollback.outputs.release_id }}
+        run: |
+          set -a
+          source .env.mlops
+          set +a
+          python scripts/control_callback.py "${{ inputs.cycle_id }}" \
+            production_approval PASS --progress 1 \
+            --detail "Rollback synchronized runtime, Triton, Qdrant and MLflow champion on $RELEASE_ID"
 
       - name: Report rollback failure
         if: ${{ failure() && inputs.cycle_id != 'manual' }}
-        run: >-
-          python scripts/control_callback.py "${{ inputs.cycle_id }}"
-          production_approval FAIL
-          --detail "Rollback failed; production release was not changed"
+        run: |
+          set -a
+          source .env.mlops
+          set +a
+          python scripts/control_callback.py "${{ inputs.cycle_id }}" \
+            production_approval FAIL \
+            --detail "Rollback did not pass full runtime, Qdrant and registry alignment verification"
