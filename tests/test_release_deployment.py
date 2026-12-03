@@ -3,15 +3,17 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
 from pathlib import Path
+from unittest.mock import patch
 
 from src.release_deployment import (
     ReleaseError,
     build_image_reference,
     build_compose_environment,
+    historical_git_checksum,
     materialize_serving_bundle,
     production_runtime_environment,
     resolve_monitoring_storage_path,
@@ -64,6 +66,20 @@ class ReleaseDeploymentTest(unittest.TestCase):
         validate_image_reference(image, "1ca60d8f00", "market1501-vit-bnneck:v1")
         with self.assertRaises(ReleaseError):
             validate_image_reference("reid-api:latest", "1ca60d8f00", "market1501-vit-bnneck:v1")
+
+    def test_historical_contract_checksum_uses_release_git_commit(self) -> None:
+        payload = b"historical-policy"
+        completed = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=payload, stderr=b""
+        )
+        with patch("src.release_deployment.subprocess.run", return_value=completed) as run:
+            checksum = historical_git_checksum("a" * 40, Path.cwd() / "configs/policy.yaml")
+
+        self.assertEqual(checksum, hashlib.sha256(payload).hexdigest())
+        self.assertEqual(
+            run.call_args.args[0],
+            ["git", "show", f"{'a' * 40}:configs/policy.yaml"],
+        )
 
     def test_compose_uses_absolute_host_path_for_triton_bind_mount(self) -> None:
         repository = Path.cwd() / "artifacts/pipeline/release/triton/model_repository"

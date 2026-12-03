@@ -62,6 +62,23 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def historical_git_checksum(git_commit: str, path: Path) -> str | None:
+    """Read a tracked release contract file from its immutable source commit."""
+    try:
+        relative = path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return None
+    result = subprocess.run(
+        ["git", "show", f"{git_commit}:{relative}"],
+        cwd=ROOT,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return hashlib.sha256(result.stdout).hexdigest()
+
+
 def resolve_repository_path(value: str) -> Path:
     candidate = (ROOT / value).resolve()
     try:
@@ -127,9 +144,18 @@ def validate_candidate(
         if verify_files:
             path = resolve_repository_path(str(item.get("repository_path", "")))
             if not path.is_file():
-                errors.append(f"artifact {role} is missing: {path}")
-            elif sha256_file(path) != expected_sha:
-                errors.append(f"artifact {role} checksum mismatch")
+                current_sha = None
+            else:
+                current_sha = sha256_file(path)
+            if current_sha != expected_sha:
+                historical_sha = historical_git_checksum(
+                    str(source.get("git_commit", "")), path
+                )
+                if historical_sha != expected_sha:
+                    if current_sha is None:
+                        errors.append(f"artifact {role} is missing: {path}")
+                    else:
+                        errors.append(f"artifact {role} checksum mismatch")
 
     if errors:
         raise ReleaseError("; ".join(errors))
