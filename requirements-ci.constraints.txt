@@ -1,6 +1,7 @@
 # Reproducible direct dependencies for the GitHub-hosted CPU CI job.
 # Update deliberately and verify with ./scripts/ci.sh before changing versions.
 fastapi==0.141.1
+httpx==0.28.1
 httpx2==2.13.1
 mlflow==3.16.1
 numpy==2.2.6
