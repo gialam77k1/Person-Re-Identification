@@ -84,8 +84,29 @@ class ProgressServiceTest(unittest.TestCase):
                 self.cycle["id"],
                 "evaluate_v2",
                 StageStatus.PASS,
-                metrics={"duke": report},
+                metrics={"current_domain": report},
             )
+
+    def test_candidate_evaluation_accepts_legacy_duke_metric_key(self) -> None:
+        content = b"\xff\xd8\xfflegacy-candidate-preview"
+        report = {
+            "retrieval_preview": [{
+                "query": {
+                    "asset_id": hashlib.sha256(content).hexdigest(),
+                    "asset_mime": "image/jpeg",
+                    "asset_data": base64.b64encode(content).decode("ascii"),
+                },
+                "predictions": [],
+            }]
+        }
+        cycle = self.progress.update(
+            self.cycle["id"],
+            "evaluate_v2",
+            StageStatus.PASS,
+            metrics={"duke": report, "market1501": report},
+        )
+        stage = next(item for item in cycle["stages"] if item["name"] == "evaluate_v2")
+        self.assertEqual(stage["status"], StageStatus.PASS.value)
 
     def test_staging_pass_waits_for_production_and_failure_stops_cycle(self) -> None:
         waiting = self.progress.update(

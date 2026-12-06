@@ -13,6 +13,9 @@ from src.evaluation_assets import find_preview_asset
 SPLITS = ("query", "bounding_box_test", "bounding_box_train")
 DATASET_DIR_ALIASES = {"market1501": "Market-1501-v15.09.15"}
 RANKING_METRICS = ("rank1", "rank5", "rank10", "rank20", "mAP", "mINP")
+CURRENT_DOMAIN_ROLE = "current_domain"
+RETENTION_ROLE = "retention"
+HISTORICAL_ROLE = "historical"
 
 
 class EvaluationService:
@@ -22,20 +25,34 @@ class EvaluationService:
 
     def overview(self) -> dict[str, Any]:
         versions: list[dict[str, Any]] = []
-        seen: set[tuple[str, str]] = set()
-        for cycle in self.store.list_cycles(limit=50):
+        seen: set[tuple[str, str, str, str]] = set()
+        cycles = self.store.list_cycles(limit=50)
+        cycle_datasets_by_release = {
+            str(cycle["target_release"]): str(cycle.get("dataset") or "")
+            for cycle in cycles
+        }
+        for cycle in cycles:
+            cycle_dataset = str(cycle.get("dataset") or self.settings.allowed_datasets[0])
             v2_event = self.store.latest_cycle_stage_metrics(cycle["id"], "evaluate_v2")
             if v2_event:
                 metrics = v2_event["payload"]["metrics"]
-                for domain, label in (("duke", "DukeMTMC-reID"), ("market1501", "Market-1501")):
-                    report = metrics.get(domain)
+                for metric_key, dataset, role in (
+                    ("current_domain", cycle_dataset, CURRENT_DOMAIN_ROLE),
+                    ("market1501", "market1501", RETENTION_ROLE),
+                ):
+                    report = metrics.get(metric_key)
+                    if metric_key == "current_domain" and not isinstance(report, dict):
+                        # Backward compatibility for callbacks produced before
+                        # the metric key was renamed from the Duke-specific name.
+                        report = metrics.get("duke")
                     self._append_report(
                         versions,
                         seen,
                         report,
                         release_id=cycle["target_release"],
                         model_version=self._release_version(cycle["target_release"]),
-                        domain=label,
+                        dataset=dataset,
+                        evaluation_role=role,
                         cycle_id=cycle["id"],
                     )
             v1_event = self.store.latest_cycle_stage_metrics(cycle["id"], "evaluate_v1")
@@ -48,7 +65,8 @@ class EvaluationService:
                     report,
                     release_id=cycle["source_release"],
                     model_version=self._release_version(cycle["source_release"]),
-                    domain="DukeMTMC-reID",
+                    dataset=cycle_dataset,
+                    evaluation_role=CURRENT_DOMAIN_ROLE,
                     cycle_id=cycle["id"],
                 )
 
@@ -57,16 +75,22 @@ class EvaluationService:
                 report = json.loads(report_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
+            release_id = str(
+                report.get("release_id")
+                or str(report.get("run_slug", "evaluation")).removesuffix("-deployment")
+            )
+            role = self._report_path_role(report_path)
+            dataset = str(report.get("dataset") or "evaluation")
+            if role == CURRENT_DOMAIN_ROLE:
+                dataset = cycle_datasets_by_release.get(release_id) or dataset
             self._append_report(
                 versions,
                 seen,
                 report,
-                release_id=str(
-                    report.get("release_id")
-                    or str(report.get("run_slug", "evaluation")).removesuffix("-deployment")
-                ),
+                release_id=release_id,
                 model_version=self._release_version(str(report.get("release_id") or "model")),
-                domain=self._domain_label(str(report.get("dataset") or "evaluation")),
+                dataset=dataset,
+                evaluation_role=role,
                 cycle_id=None,
             )
 
@@ -159,21 +183,28 @@ class EvaluationService:
     def _append_report(
         self,
         target: list[dict[str, Any]],
-        seen: set[tuple[str, str]],
+        seen: set[tuple[str, str, str, str]],
         report: Any,
         *,
         release_id: str,
         model_version: str,
-        domain: str,
+        dataset: str,
+        evaluation_role: str,
         cycle_id: str | None,
     ) -> None:
         if not isinstance(report, dict):
             return
-        key = (release_id, domain)
+        # The cycle dataset is authoritative for current-domain reports.  Older
+        # workflows used the legacy metric key ``duke`` and sometimes also left
+        # ``dukemtmc-reid`` in the report even when the immutable inbox view was
+        # built from MSMT17 (or another imported dataset).
+        report_dataset = str(dataset or report.get("dataset") or self.settings.allowed_datasets[0])
+        revision = str(report.get("dataset_dvc_revision") or "")
+        key = (release_id, evaluation_role, report_dataset, revision)
         if key in seen:
             return
         seen.add(key)
-        dataset = str(report.get("dataset") or self.settings.allowed_datasets[0])
+        domain = self._domain_label(report_dataset)
         preview = report.get("retrieval_preview") or self._legacy_preview(report)
         base_metrics = self._protocol_metrics(report, "base")
         reranked_metrics = self._protocol_metrics(report, "rerank")
@@ -184,7 +215,8 @@ class EvaluationService:
                 "release_id": release_id,
                 "model_version": model_version,
                 "domain": domain,
-                "dataset": dataset,
+                "dataset": report_dataset,
+                "evaluation_role": evaluation_role,
                 "cycle_id": cycle_id,
                 "metrics": {
                     **primary_metrics,
@@ -261,8 +293,18 @@ class EvaluationService:
     def _domain_label(dataset: str) -> str:
         return {
             "market1501": "Market-1501",
+            "Market-1501-v15.09.15": "Market-1501",
             "dukemtmc-reid": "DukeMTMC-reID",
         }.get(dataset, dataset)
+
+    @staticmethod
+    def _report_path_role(report_path: Path) -> str:
+        parts = {part.lower() for part in report_path.parts}
+        if "market1501" in parts or report_path.name == "evaluation_market1501.json":
+            return RETENTION_ROLE
+        if report_path.name in {"v1_on_duke.json", "evaluation_duke.json"}:
+            return CURRENT_DOMAIN_ROLE
+        return HISTORICAL_ROLE
 
     @staticmethod
     def _filename_field(name: str, index: int, prefix: str = "") -> int | None:

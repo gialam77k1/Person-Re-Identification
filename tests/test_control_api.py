@@ -332,6 +332,8 @@ class ControlApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["versions"][0]["metrics"]["rank10"], 0.88)
         self.assertEqual(payload["versions"][0]["metrics"]["rank20"], 0.93)
         self.assertEqual(payload["versions"][0]["primary_protocol"], "base")
+        self.assertEqual(payload["versions"][0]["evaluation_role"], "current_domain")
+        self.assertEqual(payload["versions"][0]["domain"], "DukeMTMC-reID")
         self.assertEqual(payload["versions"][0]["protocols"]["base"]["rank1"], 0.62)
         self.assertEqual(payload["identity_camera_groups"][0]["person_id"], 1)
         self.assertEqual(payload["identity_camera_groups"][0]["camera_count"], 2)
@@ -360,6 +362,57 @@ class ControlApiTest(unittest.IsolatedAsyncioTestCase):
             )).status_code,
             404,
         )
+
+    async def test_evaluation_uses_cycle_dataset_instead_of_legacy_duke_label(self) -> None:
+        cycle, _ = self.store.create_cycle(
+            dataset="msmt17-demo-1500-6cam",
+            source_release="market1501-duke-vit-bnneck:v3",
+            target_release="market1501-duke-vit-bnneck:v4",
+            idempotency_key="evaluation-msmt17-label",
+            actor="tester",
+            dataset_revision="msmt17-revision",
+        )
+        current_report = {
+            # Deliberately emulate an old report. The immutable cycle dataset
+            # must win over this stale template label.
+            "dataset": "dukemtmc-reid",
+            "dataset_dvc_revision": "msmt17-revision",
+            "rank1": 0.63,
+            "mAP": 0.54,
+        }
+        retention_report = {
+            "dataset": "market1501",
+            "dataset_dvc_revision": "market-retention-v1",
+            "rank1": 0.91,
+            "mAP": 0.80,
+        }
+        self.store.record_event(
+            cycle["id"],
+            "stage.metrics",
+            "Metrics updated for evaluate_v2",
+            {
+                "stage": "evaluate_v2",
+                "metrics": {
+                    "current_domain": current_report,
+                    "market1501": retention_report,
+                },
+            },
+        )
+
+        versions = (await self.request("GET", "/control/evaluations")).json()["versions"]
+        current = next(
+            item for item in versions
+            if item["release_id"] == "market1501-duke-vit-bnneck:v4"
+            and item["evaluation_role"] == "current_domain"
+        )
+        retention = next(
+            item for item in versions
+            if item["release_id"] == "market1501-duke-vit-bnneck:v4"
+            and item["evaluation_role"] == "retention"
+        )
+        self.assertEqual(current["domain"], "msmt17-demo-1500-6cam")
+        self.assertEqual(current["dataset"], "msmt17-demo-1500-6cam")
+        self.assertEqual(retention["domain"], "Market-1501")
 
     async def test_retraining_decision_endpoint_requires_runner_token(self) -> None:
         created = await self.request(

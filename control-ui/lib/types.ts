@@ -81,6 +81,7 @@ export type EvaluationVersion = {
   model_version: string;
   domain: string;
   dataset: string;
+  evaluation_role: "current_domain" | "retention" | "historical";
   cycle_id?: string | null;
   metrics: {
     rank1?: number | null;

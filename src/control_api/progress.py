@@ -93,9 +93,13 @@ class ProgressService:
         stage: str, metrics: dict[str, Any] | None
     ) -> None:
         payload = metrics or {}
-        names = ("evaluation",) if stage == "evaluate_v1" else ("duke", "market1501")
+        names = ("evaluation",) if stage == "evaluate_v1" else ("current_domain", "market1501")
         for name in names:
             report = payload.get(name)
+            if name == "current_domain" and not isinstance(report, dict):
+                # Accept historical runners while new callbacks use a
+                # dataset-neutral name.
+                report = payload.get("duke")
             if not isinstance(report, dict):
                 raise ValueError(f"{stage} PASS requires the {name} evaluation report.")
             validate_preview_assets(report)

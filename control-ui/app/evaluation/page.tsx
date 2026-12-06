@@ -11,7 +11,7 @@ export default async function EvaluationPage() {
       <PageHeader
         eyebrow="Visual evaluation"
         title="Dataset & prediction explorer"
-        description="Xem dữ liệu đầu vào, metric tổng hợp và top-k retrieval thật của từng model version."
+        description="So sánh held-out của Data Inbox hiện tại với benchmark retention cố định, kèm metric và top-k retrieval thật của từng model version."
       />
       <EvaluationExplorer
         dataset={evaluation.dataset}
