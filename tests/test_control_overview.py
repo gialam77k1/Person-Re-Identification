@@ -15,7 +15,32 @@ class FakeHttpClient:
 
     def get_json(self, url: str) -> dict:
         if url.endswith("/model-info"):
-            return {"release_id": "market1501-vit-bnneck:v1", "embedding_dim": 512}
+            return {
+                "release_id": "market1501-vit-bnneck:v1",
+                "embedding_dim": 512,
+                "model_name": "reid_embedding",
+                "model_version": "1",
+                "qdrant_collection": "reference-v1",
+            }
+        if "registered-models/alias" in url:
+            return {
+                "model_version": {
+                    "tags": [
+                        {"key": "release.id", "value": "market1501-vit-bnneck:v1"}
+                    ]
+                }
+            }
+        if url.endswith("/aliases"):
+            return {
+                "result": {
+                    "aliases": [
+                        {
+                            "alias_name": "reid_reference_active",
+                            "collection_name": "reference-v1",
+                        }
+                    ]
+                }
+            }
         if "/collections/" in url:
             return {"result": {"status": "green", "points_count": 3368}}
         return {"status": "ready"}
@@ -24,7 +49,10 @@ class FakeHttpClient:
         return {
             "data": {
                 "result": [
-                    {"metric": {"release_id": "v1"}, "value": [123.0, "1"]}
+                    {
+                        "metric": {"release_id": "market1501-vit-bnneck:v1"},
+                        "value": [123.0, "1"],
+                    }
                 ]
             }
         }
@@ -57,6 +85,11 @@ class OverviewServiceTest(unittest.TestCase):
         self.assertEqual(overview["model"]["embedding_dim"], 512)
         self.assertEqual(overview["collection"]["points_count"], 3368)
         self.assertEqual(overview["drift"]["status"], "DRIFT")
+        self.assertTrue(overview["drift"]["matches_serving_release"])
+        self.assertEqual(overview["alignment"]["status"], "ALIGNED")
+        self.assertEqual(
+            overview["alignment"]["qdrant_alias_target"], "reference-v1"
+        )
 
     def test_browser_links_never_expose_docker_only_hostnames(self) -> None:
         settings = ControlSettings.from_env()
@@ -85,6 +118,36 @@ class OverviewServiceTest(unittest.TestCase):
         self.assertIsNone(overview["drift"]["detected"])
         self.assertEqual(overview["drift"]["current_samples"], 27)
         self.assertEqual(overview["drift"]["minimum_samples"], 100)
+        self.assertFalse(overview["drift"]["matches_serving_release"])
+
+    def test_version_mismatch_is_reported_instead_of_hidden(self) -> None:
+        class MismatchedHttpClient(FakeHttpClient):
+            def get_json(self, url: str) -> dict:
+                if "registered-models/alias" in url:
+                    return {
+                        "model_version": {
+                            "tags": [{"key": "release.id", "value": "model:v2"}]
+                        }
+                    }
+                if url.endswith("/aliases"):
+                    return {
+                        "result": {
+                            "aliases": [
+                                {
+                                    "alias_name": "reid_reference_active",
+                                    "collection_name": "reference-v0",
+                                }
+                            ]
+                        }
+                    }
+                return super().get_json(url)
+
+        settings = ControlSettings.from_env()
+        overview = OverviewService(settings, MismatchedHttpClient()).overview()
+
+        self.assertEqual(overview["alignment"]["status"], "MISMATCH")
+        self.assertFalse(overview["alignment"]["checks"]["registry_champion"])
+        self.assertFalse(overview["alignment"]["checks"]["qdrant_alias"])
 
 
 if __name__ == "__main__":
