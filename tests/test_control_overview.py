@@ -104,6 +104,14 @@ class OverviewServiceTest(unittest.TestCase):
             by_name["Inference API"]["url"],
             "http://localhost:8080/docs",
         )
+        self.assertEqual(
+            by_name["Prometheus"]["url"],
+            "http://localhost:9090",
+        )
+        self.assertNotEqual(
+            by_name["Prometheus"]["url"],
+            by_name["Grafana"]["url"],
+        )
         self.assertNotIn("triton-server", by_name["Triton"]["url"])
         self.assertNotIn("inference-api", by_name["Inference API"]["url"])
 

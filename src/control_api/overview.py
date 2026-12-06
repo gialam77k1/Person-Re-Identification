@@ -22,7 +22,7 @@ class OverviewService:
             ),
             (
                 "Prometheus",
-                self.settings.public_grafana_url,
+                self.settings.public_prometheus_url,
                 lambda: self.client.get_text(f"{self.settings.prometheus_url}/-/ready"),
             ),
             (
