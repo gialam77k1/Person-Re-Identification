@@ -15,6 +15,21 @@ const metricLabels = {
 type MetricName = keyof typeof metricLabels;
 const metricNames = Object.keys(metricLabels) as MetricName[];
 
+const evaluationRoleLabels = {
+  current_domain: "Current-domain held-out",
+  retention: "Fixed retention benchmark",
+  historical: "Historical evaluation",
+} as const;
+
+function evaluationKey(version: EvaluationVersion) {
+  return [
+    version.release_id,
+    version.evaluation_role,
+    version.dataset,
+    version.dataset_dvc_revision ?? version.cycle_id ?? "legacy",
+  ].join(":");
+}
+
 function imageUrl(dataset: string, imagePath: string) {
   const segments = [dataset, ...imagePath.split("/")].map(encodeURIComponent);
   return `/evaluation-image/${segments.join("/")}`;
@@ -51,11 +66,9 @@ export function EvaluationExplorer({
   identityCameraGroups: IdentityCameraGroup[];
   versions: EvaluationVersion[];
 }) {
-  const [selectedKey, setSelectedKey] = useState(
-    versions.length ? `${versions[0].release_id}:${versions[0].domain}` : "",
-  );
+  const [selectedKey, setSelectedKey] = useState(versions.length ? evaluationKey(versions[0]) : "");
   const selected = useMemo(
-    () => versions.find((item) => `${item.release_id}:${item.domain}` === selectedKey) ?? versions[0],
+    () => versions.find((item) => evaluationKey(item) === selectedKey) ?? versions[0],
     [selectedKey, versions],
   );
 
@@ -127,15 +140,17 @@ export function EvaluationExplorer({
             <table className="min-w-full divide-y divide-slate-700 text-left text-xs">
               <thead className="bg-slate-950/70 text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Model / domain</th>
+                  <th className="px-4 py-3">Model / evaluation dataset</th>
+                  <th className="px-4 py-3">Vai trò</th>
                   <th className="px-4 py-3">Protocol</th>
                   {metricNames.map((metric) => <th key={metric} className="px-4 py-3">{metricLabels[metric]}</th>)}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
                 {versions.map((version) => (
-                  <tr key={`${version.release_id}:${version.domain}:summary`} className="bg-[#09111b]/50">
+                  <tr key={`${evaluationKey(version)}:summary`} className="bg-[#09111b]/50">
                     <td className="px-4 py-3"><span className="font-black text-white">{version.model_version.toUpperCase()}</span><span className="ml-2 text-slate-500">{version.domain}</span></td>
+                    <td className="px-4 py-3 text-slate-400">{evaluationRoleLabels[version.evaluation_role]}</td>
                     <td className="px-4 py-3 font-mono text-teal-200">{version.primary_protocol}</td>
                     {metricNames.map((metric) => <td key={metric} className="px-4 py-3 font-mono text-slate-300">{percentage(version.metrics[metric])}</td>)}
                   </tr>
@@ -146,7 +161,7 @@ export function EvaluationExplorer({
         ) : null}
         <div className="mt-3 flex flex-wrap gap-2">
           {versions.map((version) => {
-            const key = `${version.release_id}:${version.domain}`;
+            const key = evaluationKey(version);
             return (
               <button
                 key={key}
@@ -154,7 +169,8 @@ export function EvaluationExplorer({
                 onClick={() => setSelectedKey(key)}
                 className={`rounded-lg border px-3 py-2 text-left text-xs font-bold transition ${key === selectedKey ? "border-teal-300 bg-teal-300/10 text-teal-200" : "border-slate-700 text-slate-400 hover:border-slate-500"}`}
               >
-                {version.model_version.toUpperCase()} · {version.domain}
+                <span>{version.model_version.toUpperCase()} · {version.domain}</span>
+                <span className="mt-1 block font-normal text-slate-500">{evaluationRoleLabels[version.evaluation_role]}</span>
               </button>
             );
           })}
@@ -165,7 +181,7 @@ export function EvaluationExplorer({
             <div className="grid gap-4 lg:grid-cols-[1fr_auto] lg:items-end">
               <div>
                 <h2 className="break-all text-xl font-bold">{selected.release_id}</h2>
-                <p className="mt-1 text-sm text-slate-500">Đánh giá trên {selected.domain} · Git {selected.git_commit?.slice(0, 8) ?? "—"} · DVC {selected.dataset_dvc_revision?.slice(0, 10) ?? "—"}</p>
+                <p className="mt-1 text-sm text-slate-500">Đánh giá trên {selected.domain} · {evaluationRoleLabels[selected.evaluation_role]} · Git {selected.git_commit?.slice(0, 8) ?? "—"} · DVC {selected.dataset_dvc_revision?.slice(0, 10) ?? "—"}</p>
               </div>
               <p className="text-xs text-slate-500">Query {selected.metrics.query_count ?? "—"} · Gallery {selected.metrics.gallery_count ?? "—"}</p>
             </div>

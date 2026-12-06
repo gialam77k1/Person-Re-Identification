@@ -31,14 +31,35 @@ export type ServiceStatus = {
 
 export type Overview = {
   services?: { ready: number; checked: number; items?: ServiceStatus[] };
-  model?: Record<string, unknown>;
-  collection?: Record<string, unknown>;
+  model?: {
+    release_id?: string;
+    model_name?: string;
+    model_version?: string;
+    embedding_dim?: number;
+    qdrant_collection?: string;
+    [key: string]: unknown;
+  };
+  collection?: { points_count?: number; status?: string; [key: string]: unknown };
+  alignment?: {
+    status?: "ALIGNED" | "MISMATCH" | "UNKNOWN";
+    serving_release?: string | null;
+    registry_champion?: string | null;
+    runtime_collection?: string | null;
+    qdrant_alias?: string | null;
+    qdrant_alias_target?: string | null;
+    triton_model?: string | null;
+    triton_model_version?: string | null;
+    checks?: Record<string, boolean>;
+    known?: Record<string, boolean>;
+  };
   drift?: {
     status?: string;
     detected?: boolean | null;
     labels?: Record<string, string>;
     current_samples?: number | null;
     minimum_samples?: number | null;
+    release_id?: string | null;
+    matches_serving_release?: boolean;
   };
   latest_cycle?: Cycle | null;
   allowed_datasets?: string[];
@@ -81,6 +102,7 @@ export type EvaluationVersion = {
   model_version: string;
   domain: string;
   dataset: string;
+  evaluation_role: "current_domain" | "retention" | "historical";
   cycle_id?: string | null;
   metrics: {
     rank1?: number | null;
