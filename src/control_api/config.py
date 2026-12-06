@@ -31,6 +31,7 @@ class ControlSettings:
     triton_model: str
     inference_api_url: str
     public_mlflow_url: str
+    public_prometheus_url: str
     public_grafana_url: str
     public_minio_url: str
     public_qdrant_url: str
@@ -97,6 +98,9 @@ class ControlSettings:
             triton_model=os.getenv("CONTROL_TRITON_MODEL", "reid_embedding"),
             inference_api_url=_url("CONTROL_INFERENCE_API_URL", "http://inference-api:8080"),
             public_mlflow_url=_url("CONTROL_PUBLIC_MLFLOW_URL", "http://localhost:5000"),
+            public_prometheus_url=_url(
+                "CONTROL_PUBLIC_PROMETHEUS_URL", "http://localhost:9090"
+            ),
             public_grafana_url=_url("CONTROL_PUBLIC_GRAFANA_URL", "http://localhost:3000"),
             public_minio_url=_url("CONTROL_PUBLIC_MINIO_URL", "http://localhost:9001"),
             public_qdrant_url=_url("CONTROL_PUBLIC_QDRANT_URL", "http://localhost:6333/dashboard"),
