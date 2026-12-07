@@ -32,7 +32,7 @@ class FakeQdrant:
     def close(self) -> None:
         pass
 
-    def query(self, vector: list[float], limit: int) -> list[dict]:
+    def query(self, vector: list[float], limit: int, *, identity_id: str | None = None) -> list[dict]:
         return [
             {
                 "score": 0.82,
@@ -40,8 +40,30 @@ class FakeQdrant:
                     "identity_id": "demo:1",
                     "display_name": "Demo Person 0001",
                     "occurrence_id": "one",
+                    "camera_id": 1,
+                    "captured_at": "2026-12-01T08:00:00+07:00",
                 },
-            }
+            },
+            {
+                "score": 0.59,
+                "payload": {
+                    "identity_id": "demo:1",
+                    "display_name": "Demo Person 0001",
+                    "occurrence_id": "two",
+                    "camera_id": 2,
+                    "captured_at": "2026-12-01T08:05:00+07:00",
+                },
+            },
+            {
+                "score": 0.75,
+                "payload": {
+                    "identity_id": "demo:1",
+                    "display_name": "Demo Person 0001",
+                    "occurrence_id": "one-lower-score",
+                    "camera_id": 1,
+                    "captured_at": "2026-12-01T08:01:00+07:00",
+                },
+            },
         ]
 
 
@@ -96,6 +118,11 @@ class TraceServiceTests(unittest.TestCase):
             self.assertEqual(result["query_model_release"], "model:v3")
             self.assertEqual(result["gallery_model_release"], "model:v2")
             self.assertEqual(len(result["appearances"]), 1)
+            self.assertEqual(len(result["camera_results"]), 6)
+            self.assertTrue(result["camera_results"][0]["matched"])
+            self.assertEqual(result["camera_results"][0]["id"], "one")
+            self.assertFalse(result["camera_results"][1]["matched"])
+            self.assertEqual([item["camera_id"] for item in result["camera_results"]], list(range(1, 7)))
 
 
 if __name__ == "__main__":

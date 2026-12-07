@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 type SystemStatus = {
   status: string;
@@ -21,12 +21,21 @@ type SystemStatus = {
 };
 
 type Appearance = {
+  matched: true;
   id: string;
   identity_id: string;
   display_name: string;
   camera_id: number;
   captured_at: string;
+  similarity: number;
 };
+
+type EmptyCameraResult = {
+  camera_id: number;
+  matched: false;
+};
+
+type CameraResult = Appearance | EmptyCameraResult;
 
 type Candidate = {
   identity_id: string;
@@ -46,6 +55,7 @@ type SearchResult = {
   best_match: Candidate | null;
   candidates: Candidate[];
   appearances: Appearance[];
+  camera_results: CameraResult[];
 };
 
 function today() {
@@ -125,19 +135,6 @@ export function TraceApp() {
     folderInput.current?.setAttribute("webkitdirectory", "");
     folderInput.current?.setAttribute("directory", "");
   }, [view]);
-
-  const groupedAppearances = useMemo(() => {
-    const groups = new Map<string, Appearance[]>();
-    for (const item of result?.appearances ?? []) {
-      const day = new Intl.DateTimeFormat("vi-VN", {
-        weekday: "long",
-        day: "2-digit",
-        month: "2-digit",
-      }).format(new Date(item.captured_at));
-      groups.set(day, [...(groups.get(day) ?? []), item]);
-    }
-    return [...groups.entries()];
-  }, [result]);
 
   async function submitSearch(event: FormEvent) {
     event.preventDefault();
@@ -310,7 +307,7 @@ export function TraceApp() {
                       <h2>{result.matched ? result.best_match?.display_name : "Không tìm thấy người phù hợp"}</h2>
                       <p>
                         {result.matched
-                          ? `${result.appearances.length} lần xuất hiện được ghi nhận trong tuần mô phỏng.`
+                          ? `Ảnh giống nhất theo từng camera; ${result.appearances.length}/6 camera có kết quả đạt ngưỡng.`
                           : `Không candidate nào vượt ngưỡng ${percent(result.threshold)}.`}
                       </p>
                     </div>
@@ -322,27 +319,31 @@ export function TraceApp() {
                     )}
                   </div>
 
-                  {result.matched && (
-                    <div className="timeline">
-                      {groupedAppearances.map(([day, items]) => (
-                        <div className="timeline-day" key={day}>
-                          <h3>{day}</h3>
-                          <div className="timeline-items">
-                            {items.map((item) => (
-                              <article className="appearance" key={item.id}>
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img src={`/backend/gallery/images/${item.id}`} alt={`${item.display_name} tại camera ${item.camera_id}`} />
-                                <div>
-                                  <span className="camera-badge">Camera {item.camera_id}</span>
-                                  <time>{formatTime(item.captured_at)}</time>
-                                </div>
-                              </article>
-                            ))}
-                          </div>
-                        </div>
+                  <div className="camera-results" aria-label="Kết quả theo 6 camera">
+                      {result.camera_results.map((item) => (
+                        item.matched ? (
+                          <article className="appearance" key={item.camera_id}>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={`/backend/gallery/images/${item.id}`} alt={`${item.display_name} tại camera ${item.camera_id}`} />
+                            <div>
+                              <span className="camera-badge">Camera {item.camera_id}</span>
+                              <strong className="camera-score">{percent(item.similarity)}</strong>
+                              <time>{formatTime(item.captured_at)}</time>
+                            </div>
+                          </article>
+                        ) : (
+                          <article className="appearance appearance--empty" key={item.camera_id}>
+                            <div className="camera-empty-frame" aria-label={`Camera ${item.camera_id} không có kết quả`}>
+                              <span>Không có ảnh đạt ngưỡng</span>
+                            </div>
+                            <div>
+                              <span className="camera-badge">Camera {item.camera_id}</span>
+                              <time>Không ghi nhận</time>
+                            </div>
+                          </article>
+                        )
                       ))}
-                    </div>
-                  )}
+                  </div>
 
                   {result.candidates.length > 0 && (
                     <div className="candidate-row">

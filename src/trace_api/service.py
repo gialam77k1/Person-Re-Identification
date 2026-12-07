@@ -291,7 +291,44 @@ class TraceService:
         candidates = sorted(by_identity.values(), key=lambda item: item["similarity"], reverse=True)[:3]
         best = candidates[0] if candidates else None
         matched = bool(best and best["similarity"] >= self.settings.match_threshold)
-        appearances = self.store.identity_occurrences(active_revision, best["identity_id"]) if matched and best else []
+        camera_results: list[dict[str, Any]] = [
+            {"camera_id": camera_id, "matched": False}
+            for camera_id in range(1, 7)
+        ]
+        if matched and best:
+            identity_points = self.qdrant.query(
+                [float(value) for value in embedding["embedding"]],
+                256,
+                identity_id=best["identity_id"],
+            )
+            best_by_camera: dict[int, dict[str, Any]] = {}
+            for point in identity_points:
+                payload = point.get("payload") if isinstance(point, dict) else None
+                if not isinstance(payload, dict) or str(payload.get("identity_id") or "") != best["identity_id"]:
+                    continue
+                try:
+                    camera_id = int(payload.get("camera_id"))
+                    score = float(point.get("score") or 0.0)
+                except (TypeError, ValueError):
+                    continue
+                if camera_id not in range(1, 7) or score < self.settings.match_threshold:
+                    continue
+                current = best_by_camera.get(camera_id)
+                if current is None or score > current["similarity"]:
+                    best_by_camera[camera_id] = {
+                        "camera_id": camera_id,
+                        "matched": True,
+                        "id": str(payload.get("occurrence_id") or ""),
+                        "identity_id": best["identity_id"],
+                        "display_name": str(payload.get("display_name") or best["display_name"]),
+                        "captured_at": str(payload.get("captured_at") or ""),
+                        "similarity": score,
+                    }
+            camera_results = [
+                best_by_camera.get(camera_id, {"camera_id": camera_id, "matched": False})
+                for camera_id in range(1, 7)
+            ]
+        appearances = [item for item in camera_results if item["matched"]]
         gallery_release = str(state.get("gallery_release") or "")
         mismatch = bool(gallery_release and gallery_release != release_id)
         return {
@@ -307,6 +344,7 @@ class TraceService:
             "best_match": best if matched else None,
             "candidates": candidates,
             "appearances": appearances,
+            "camera_results": camera_results,
         }
 
     def image(self, occurrence_id: str) -> tuple[bytes, str, str]:

@@ -132,15 +132,31 @@ class QdrantGalleryClient:
         )
         self._raise(response, "upsert Qdrant gallery points")
 
-    def query(self, vector: list[float], limit: int = 100) -> list[dict[str, Any]]:
+    def query(
+        self,
+        vector: list[float],
+        limit: int = 100,
+        *,
+        identity_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        request: dict[str, Any] = {
+            "query": vector,
+            "limit": limit,
+            "with_payload": True,
+            "with_vector": False,
+        }
+        if identity_id is not None:
+            request["filter"] = {
+                "must": [
+                    {
+                        "key": "identity_id",
+                        "match": {"value": identity_id},
+                    }
+                ]
+            }
         response = self.http.post(
             f"{self.base_url}/collections/{quote(self.alias, safe='')}/points/query",
-            json={
-                "query": vector,
-                "limit": limit,
-                "with_payload": True,
-                "with_vector": False,
-            },
+            json=request,
         )
         self._raise(response, "query Qdrant gallery")
         payload = response.json()
